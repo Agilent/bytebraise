@@ -665,17 +665,18 @@ impl DataSmart {
         let variable = variable.as_ref();
         let reference = format!("${{{variable}}}");
         let value = get_var!(self, variable, expand = false)?;
-        let keys = self.key_order.iter().cloned().collect_vec();
 
-        for key in keys {
-            let Some(referrer) = get_var!(self, &key, expand = false)? else {
+        // Runtime writes preserve the positions of all keys present at entry.
+        for index in 0..self.key_order.len() {
+            let key = &self.key_order[index];
+            let Some(referrer) = get_var!(self, key, expand = false)? else {
                 continue;
             };
             if referrer.contains(&reference) {
                 let value = value.as_deref().with_context(|| {
                     format!("cannot expand reference to unset variable {variable}")
                 })?;
-                self.set_var(key, referrer.replace(&reference, value), false)?;
+                self.set_var(key.clone(), referrer.replace(&reference, value), false)?;
             }
         }
 
