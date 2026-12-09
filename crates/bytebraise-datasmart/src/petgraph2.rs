@@ -814,11 +814,13 @@ impl DataSmart {
         }
 
         let statements = variable.map_or(&[][..], |variable| variable.statements.as_slice());
+        let scoped_statements = statements
+            .iter()
+            .filter(|statement| statement.lhs.scope == parsed.scope);
         let uses_overrides = !parsing
             && (registrations.is_some_and(|entries| !entries.is_empty())
-                || statements.iter().any(|statement| {
-                    statement.lhs.scope == parsed.scope
-                        && matches!(&statement.lhs.kind, OverrideOperation { filter, .. } if !filter.is_empty())
+                || scoped_statements.clone().any(|statement| {
+                    matches!(&statement.lhs.kind, OverrideOperation { filter, .. } if !filter.is_empty())
                 }));
 
         if uses_overrides {
@@ -843,9 +845,7 @@ impl DataSmart {
             None
         };
 
-        let mut operations: Vec<_> = statements
-            .iter()
-            .filter(|statement| statement.lhs.scope == parsed.scope)
+        let mut operations: Vec<_> = scoped_statements
             .filter(|statement| match &statement.lhs.kind {
                 Assignment => override_value.is_none(),
                 OverrideOperation { filter, .. } => !parsing && filter.is_subset(override_state),
