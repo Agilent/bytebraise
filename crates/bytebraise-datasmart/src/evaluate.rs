@@ -2,9 +2,10 @@ use crate::Value;
 use crate::errors::DataSmartResult;
 use crate::petgraph2::DataSmart;
 use crate::variable_operation::NormalOperator;
+use anyhow::{Context, bail};
 use bytebraise_syntax::parser::parse_bitbake_from_str;
-use bytebraise_syntax::syntax::ast::AstToken;
 use bytebraise_syntax::syntax::ast::nodes::{Assignment, Root, RootItem};
+use bytebraise_syntax::syntax::ast::{AstNode, AstToken};
 use bytebraise_syntax::syntax::syntax_kind::SyntaxKind;
 
 pub fn eval<D: AsRef<str>>(data: D) -> DataSmart {
@@ -36,7 +37,7 @@ impl Evaluate for RootItem {
     fn evaluate(&self, d: &mut DataSmart) -> DataSmartResult<()> {
         match self {
             RootItem::Assignment(e) => e.evaluate(d),
-            _ => unimplemented!("{:?}", self),
+            _ => bail!("unsupported metadata item: {}", self.syntax().text()),
         }
     }
 }
@@ -45,7 +46,7 @@ impl Evaluate for Assignment {
     fn evaluate(&self, data: &mut DataSmart) -> DataSmartResult<()> {
         let ident = self.left();
         let key = ident.identifier().syntax().text().to_string();
-        let rhs = self.right().value().to_string();
+        let mut rhs = self.right().value().to_string();
         let operator = self.op().syntax().kind();
 
         if let Some(flag) = ident.varflag() {
@@ -60,7 +61,12 @@ impl Evaluate for Assignment {
             SyntaxKind::DotEquals => NormalOperator::DotEqual,
             SyntaxKind::PlusEquals => NormalOperator::PlusEqual,
             SyntaxKind::EqualsPlus => NormalOperator::EqualPlus,
-            SyntaxKind::ColonEquals => unimplemented!("TODO :="),
+            SyntaxKind::ColonEquals => {
+                rhs = data
+                    .expand(&rhs)
+                    .with_context(|| format!("expanding {key} for immediate assignment"))?;
+                NormalOperator::Assign
+            }
             _ => unreachable!(),
         };
 

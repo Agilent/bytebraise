@@ -1,5 +1,11 @@
 #[cfg(test)]
-use crate::{errors::DataSmartError, evaluate::eval, macros::get_var};
+use crate::{
+    errors::DataSmartError,
+    evaluate::{Evaluate, eval},
+    macros::get_var,
+};
+#[cfg(test)]
+use bytebraise_syntax::parser::parse_bitbake_from_str;
 
 #[test]
 fn transitive_expansion_includes_deferred_appends() {
@@ -99,4 +105,35 @@ LOOP = "${LOOP}"
     }
     d.del_var("OVERRIDES:a").unwrap();
     assert_eq!(get_var!(&d, "TEST").unwrap().as_deref(), Some("variant"));
+}
+#[test]
+fn immediate_assignments_capture_current_text_and_leave_unresolved_references() {
+    let d = crate::evaluate::eval(
+        r#"
+VALUE = "first"
+VALUE := "${VALUE}/${LATER}"
+LATER = "second"
+"#,
+    );
+    assert_eq!(
+        d.get_var("VALUE", false, false, false).unwrap().as_deref(),
+        Some("first/${LATER}")
+    );
+    assert_eq!(
+        d.get_var("VALUE", false, true, false).unwrap().as_deref(),
+        Some("first/second")
+    );
+}
+
+#[test]
+fn a_failed_immediate_assignment_preserves_the_previous_value() {
+    let mut d = crate::evaluate::eval(r#"VALUE = "previous""#);
+    d.set_var_value("NUMBER", crate::Value::Integer(1), false)
+        .unwrap();
+    let root = parse_bitbake_from_str(r#"VALUE := "${NUMBER}""#);
+    assert!(root.evaluate(&mut d).is_err());
+    assert_eq!(
+        d.get_var("VALUE", false, false, false).unwrap().as_deref(),
+        Some("previous")
+    );
 }
