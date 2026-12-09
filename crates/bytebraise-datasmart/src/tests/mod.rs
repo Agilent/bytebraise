@@ -50,16 +50,25 @@ TEST:append = "3"
     fn parsing_mode_excludes_deferred_operations() {
         let d = eval(
             r#"
-TEST = "one two"
+FIRST = "one"
+TEST = "${FIRST} two"
 TEST:append = " three"
 TEST:prepend = "zero "
 TEST:remove = "two"
         "#,
         );
 
-        // This covers parsing-mode reads. The remaining goal is to honor parsing mode in set_var
-        // so runtime assignments can clobber deferred operations like BitBake does.
-        assert_eq!(get_var!(&d, "TEST", parsing = true), Some("one two".into()));
+        // BitBake's assignment parser reads the unexpanded value with weak defaults disabled.
+        assert_eq!(
+            get_var!(
+                &d,
+                "TEST",
+                expand = false,
+                no_weak_default = true,
+                parsing = true
+            ),
+            Some("${FIRST} two".into())
+        );
         assert_eq!(get_var!(&d, "TEST"), Some("zero one  three".into()));
     }
 
