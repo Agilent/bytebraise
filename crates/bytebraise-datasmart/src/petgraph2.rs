@@ -598,10 +598,7 @@ impl DataSmart {
 
                 Some(ret)
             })
-            .fold(FifoHeap::new(), |mut a, b| {
-                a.push(b);
-                a
-            });
+            .collect();
 
         dbg!(&resolved_variable_operations);
 
