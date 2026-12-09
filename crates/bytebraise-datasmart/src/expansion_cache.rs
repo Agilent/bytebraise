@@ -1,8 +1,8 @@
 use crate::Value;
-use fxhash::{FxHashMap, FxHashSet};
 use petgraph::Direction::{Incoming, Outgoing};
 use petgraph::graph::NodeIndex;
 use petgraph::stable_graph::StableDiGraph;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Copy)]
 pub(super) enum Dependency<'a> {
@@ -14,15 +14,15 @@ pub(super) enum Dependency<'a> {
 #[derive(Debug)]
 struct Observation {
     owner: NodeIndex,
-    dependencies: FxHashSet<NodeIndex>,
+    dependencies: HashSet<NodeIndex>,
 }
 
 #[derive(Debug)]
 pub(super) struct ExpansionCache {
     // An outer None is a cache miss. A cached None means the lookup found no value.
     graph: StableDiGraph<Option<Option<Value>>, ()>,
-    variables: FxHashMap<String, NodeIndex>,
-    flags: FxHashMap<String, FxHashMap<String, NodeIndex>>,
+    variables: HashMap<String, NodeIndex>,
+    flags: HashMap<String, HashMap<String, NodeIndex>>,
     overrides: NodeIndex,
     observations: Vec<Observation>,
 }
@@ -34,8 +34,8 @@ impl Default for ExpansionCache {
 
         Self {
             graph,
-            variables: FxHashMap::default(),
-            flags: FxHashMap::default(),
+            variables: HashMap::new(),
+            flags: HashMap::new(),
             overrides,
             observations: Vec::new(),
         }
@@ -83,7 +83,7 @@ impl ExpansionCache {
     pub(super) fn begin(&mut self, owner: NodeIndex) {
         self.observations.push(Observation {
             owner,
-            dependencies: FxHashSet::default(),
+            dependencies: HashSet::new(),
         });
     }
 
@@ -124,7 +124,7 @@ impl ExpansionCache {
         };
 
         let mut pending = vec![index];
-        let mut visited = FxHashSet::default();
+        let mut visited = HashSet::new();
         while let Some(node) = pending.pop() {
             if visited.insert(node) {
                 self.graph[node] = None;

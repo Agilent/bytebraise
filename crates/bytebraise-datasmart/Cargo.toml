@@ -15,7 +15,6 @@ default-args = "1"
 derive_more = { version = "2.1.1", features = ["from"] }
 thiserror = "2.0.21"
 petgraph = "0.8.3"
-fxhash = "0.2.1"
 indexmap = "2.14.2"
 itertools = "0.14.0"
 scopeguard = "1.2.0"

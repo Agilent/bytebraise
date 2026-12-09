@@ -31,7 +31,6 @@ use anyhow::{Context, bail};
 #[cfg(feature = "python")]
 use bytebraise_util::split::ReplaceFallible;
 use bytebraise_util::split::{replace_all, split_filter_empty, split_keep};
-use fxhash::FxHashMap;
 use indexmap::{IndexMap, IndexSet};
 use itertools::Itertools;
 use petgraph::dot::Dot;
@@ -74,12 +73,12 @@ pub struct DataSmart {
 #[derive(Debug, Default)]
 struct Store {
     ds: StableGraph<Variable, ()>,
-    vars: FxHashMap<String, NodeIndex<DefaultIx>>,
+    vars: HashMap<String, NodeIndex<DefaultIx>>,
     // expand_varref uses insertion order. Deleted keys keep their place.
     key_order: IndexSet<String>,
     // Ordinary flags use literal keys, including colons, and can exist without a variable value.
-    varflags: FxHashMap<String, FxHashMap<String, VarFlag>>,
-    override_registrations: FxHashMap<String, Vec<OverrideRegistration>>,
+    varflags: HashMap<String, HashMap<String, VarFlag>>,
+    override_registrations: HashMap<String, Vec<OverrideRegistration>>,
     expansion_cache: RefCell<ExpansionCache>,
     expanding_vars: RefCell<HashSet<String>>,
     active_overrides: RefCell<Option<IndexSet<String>>>,
