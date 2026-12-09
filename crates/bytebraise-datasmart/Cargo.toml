@@ -22,7 +22,7 @@ scopeguard = "1"
 tracing = "0.1"
 regex = "1"
 
-pyo3 = { version = "0.19.2", features = ["auto-initialize", "anyhow"], optional = true }
+pyo3 = { version = "0.30.1", features = ["auto-initialize", "anyhow"], optional = true }
 
 [dev-dependencies]
 clap = { version = "4.5.31", features = ["derive"] }

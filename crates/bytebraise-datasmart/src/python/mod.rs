@@ -1,17 +1,16 @@
-// PyO3 0.19 generates argument extraction without explicit unsafe blocks.
-#![allow(unsafe_op_in_unsafe_fn)]
-
 use crate::Value;
 use crate::errors::{DataSmartError, DataSmartResult};
 use crate::petgraph2::DataSmart;
 use anyhow::Context;
+use pyo3::IntoPyObjectExt;
 use pyo3::exceptions::{PyNotImplementedError, PyRuntimeError, PySyntaxError};
-use pyo3::once_cell::GILOnceCell;
 use pyo3::prelude::*;
+use pyo3::sync::PyOnceLock;
 use pyo3::types::IntoPyDict;
 use scopeguard::defer;
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::ffi::CString;
 use std::path::Path;
 use std::rc::Rc;
 
@@ -40,57 +39,53 @@ impl PyDataSmart {
     #[pyo3(signature = (var, expand = true, noweakdefault = false, parsing = false))]
     fn getVar(
         &self,
-        py: Python<'_>,
         var: &str,
         expand: bool,
         noweakdefault: bool,
         parsing: bool,
-    ) -> PyResult<PyObject> {
+    ) -> PyResult<Option<Value>> {
         self.read(|data| {
-            let value = data
+            Ok(data
                 .get_var_value(var, parsing, expand, noweakdefault)
-                .with_context(|| format!("Python getVar: {var}"))?;
-            Ok(value.into_py(py))
+                .with_context(|| format!("Python getVar: {var}"))?)
         })
     }
 
     #[pyo3(signature = (var, flag, expand = true, noweakdefault = false, parsing = false, retparser = false))]
     fn getVarFlag(
-        slf: PyRef<'_, Self>,
+        &self,
         var: &str,
         flag: &str,
         expand: bool,
         noweakdefault: bool,
         parsing: bool,
         retparser: bool,
-    ) -> PyResult<PyObject> {
+    ) -> PyResult<Option<Value>> {
         if retparser {
             return Err(PyNotImplementedError::new_err("getVarFlag retparser"));
         }
 
-        slf.read(|data| {
-            let value = if flag == "_content" {
+        self.read(|data| {
+            Ok(if flag == "_content" {
                 data.get_var_value(var, parsing, expand, noweakdefault)
             } else {
                 data.get_var_flag_value(var, flag, expand, noweakdefault)
             }
-            .with_context(|| format!("Python getVarFlag: {var}[{flag}]"))?;
-            Ok(value.into_py(slf.py()))
+            .with_context(|| format!("Python getVarFlag: {var}[{flag}]"))?)
         })
     }
 
     #[pyo3(signature = (var, expand = None, internalflags = false))]
     fn getVarFlags(
         &self,
-        py: Python<'_>,
         var: &str,
-        expand: Option<&PyAny>,
+        expand: Option<&Bound<'_, PyAny>>,
         internalflags: bool,
-    ) -> PyResult<PyObject> {
+    ) -> PyResult<Option<HashMap<String, Value>>> {
         let expand = match expand {
-            Some(flags) if flags.is_true()? => Some(
+            Some(flags) if flags.is_truthy()? => Some(
                 flags
-                    .iter()?
+                    .try_iter()?
                     .map(|flag| flag?.extract())
                     .collect::<PyResult<HashSet<String>>>()?,
             ),
@@ -98,11 +93,7 @@ impl PyDataSmart {
         };
         self.read(|data| {
             let flags = data.get_var_flags(var, expand.as_ref(), internalflags)?;
-            if flags.is_empty() {
-                return Ok(py.None());
-            }
-
-            Ok(flags.into_py(py))
+            Ok((!flags.is_empty()).then_some(flags))
         })
     }
 
@@ -112,12 +103,16 @@ impl PyDataSmart {
     }
 }
 
-impl IntoPy<PyObject> for Value {
-    fn into_py(self, py: Python<'_>) -> PyObject {
+impl<'py> IntoPyObject<'py> for Value {
+    type Target = PyAny;
+    type Output = Bound<'py, PyAny>;
+    type Error = PyErr;
+
+    fn into_pyobject(self, py: Python<'py>) -> PyResult<Self::Output> {
         match self {
-            Self::Text(text) => text.into_py(py),
-            Self::Bool(value) => value.into_py(py),
-            Self::Integer(value) => value.into_py(py),
+            Self::Text(text) => text.into_bound_py_any(py),
+            Self::Bool(value) => value.into_bound_py_any(py),
+            Self::Integer(value) => value.into_bound_py_any(py),
         }
     }
 }
@@ -180,27 +175,27 @@ fn contains<'a>(
     })
 }
 
-fn bb_module(py: Python<'_>) -> PyResult<&PyModule> {
-    static BB: GILOnceCell<Py<PyModule>> = GILOnceCell::new();
+fn bb_module(py: Python<'_>) -> PyResult<Bound<'_, PyModule>> {
+    static BB: PyOnceLock<Py<PyModule>> = PyOnceLock::new();
     let module = BB.get_or_try_init(py, || -> PyResult<_> {
         let bb = PyModule::new(py, "bb")?;
         let utils = PyModule::new(py, "utils")?;
-        utils.add_function(wrap_pyfunction!(which, utils)?)?;
-        utils.add_function(wrap_pyfunction!(contains, utils)?)?;
-        bb.add_submodule(utils)?;
+        utils.add_function(wrap_pyfunction!(which, &utils)?)?;
+        utils.add_function(wrap_pyfunction!(contains, &utils)?)?;
+        bb.add_submodule(&utils)?;
 
         let parse = PyModule::new(py, "parse")?;
-        parse.add_function(wrap_pyfunction!(vars_from_file, parse)?)?;
-        bb.add_submodule(parse)?;
+        parse.add_function(wrap_pyfunction!(vars_from_file, &parse)?)?;
+        bb.add_submodule(&parse)?;
 
-        Ok(bb.into())
+        Ok(bb.unbind())
     })?;
-    Ok(module.as_ref(py))
+    Ok(module.bind(py).clone())
 }
 
 pub(crate) fn eval_inline(data: &DataSmart, expression: &str) -> DataSmartResult<String> {
-    Python::with_gil(|py| {
-        static SETUP: GILOnceCell<()> = GILOnceCell::new();
+    Python::attach(|py| {
+        static SETUP: PyOnceLock<()> = PyOnceLock::new();
         let sys = py.import("sys")?;
         SETUP.get_or_try_init(py, || -> DataSmartResult<()> {
             sys.setattr(
@@ -217,10 +212,8 @@ pub(crate) fn eval_inline(data: &DataSmart, expression: &str) -> DataSmartResult
             ("sys", sys),
             ("__builtins__", py.import("builtins")?),
         ]
-        .into_py_dict(py);
-        for (name, function) in method_pool::method_pool(py) {
-            globals.set_item(name, function)?;
-        }
+        .into_py_dict(py)?;
+        globals.update(method_pool::method_pool(py).as_mapping())?;
 
         let view = Rc::new(RefCell::new(Some(data.python_read_handle())));
         defer! { view.borrow_mut().take(); }
@@ -230,16 +223,14 @@ pub(crate) fn eval_inline(data: &DataSmart, expression: &str) -> DataSmartResult
                 data: Rc::clone(&view),
             },
         )?;
-        let locals = [("d", d)].into_py_dict(py);
+        let locals = [("d", d)].into_py_dict(py)?;
+        let code = CString::new(expression[3..expression.len() - 1].trim()).map_err(PyErr::from)?;
 
-        match py.eval(
-            expression[3..expression.len() - 1].trim(),
-            Some(globals),
-            Some(locals),
-        ) {
+        match py.eval(&code, Some(&globals), Some(&locals)) {
             Ok(result) => Ok(result.str()?.to_str()?.to_owned()),
             Err(error) if error.is_instance_of::<PySyntaxError>(py) => {
-                let message = error.value(py).str()?.to_str()?;
+                let message = error.value(py).str()?;
+                let message = message.to_str()?;
                 if message.contains("EOL while scanning string literal")
                     || message.starts_with("unterminated string literal")
                 {

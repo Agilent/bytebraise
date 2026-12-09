@@ -58,10 +58,10 @@ ITEM[flag] = "${ITEM}"
 #[cfg(feature = "python")]
 #[test]
 fn python_values_and_overrides_are_recomputed_without_dropping_unrelated_memos() {
-    use pyo3::Python;
+    use pyo3::prelude::*;
 
     fn set_mode(mode: Option<&str>) {
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             let sys = py.import("sys").unwrap();
             if let Some(mode) = mode {
                 sys.setattr("_bytebraise_cache_test_mode", mode).unwrap();

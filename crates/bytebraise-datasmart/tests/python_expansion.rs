@@ -25,7 +25,7 @@ mod enabled {
     use bytebraise_datasmart::evaluate::eval;
     use bytebraise_datasmart::python::compile_function;
     use pyo3::exceptions::{PyRuntimeError, PyValueError};
-    use pyo3::{PyErr, Python};
+    use pyo3::prelude::*;
 
     #[test]
     fn python_and_variable_references_expand_together() {
@@ -114,7 +114,7 @@ SETTING[_internal] = "private"
             .unwrap_err()
             .downcast::<PyErr>()
             .unwrap();
-        Python::with_gil(|py| assert!(runtime.is_instance_of::<PyValueError>(py)));
+        Python::attach(|py| assert!(runtime.is_instance_of::<PyValueError>(py)));
     }
 
     #[test]
@@ -151,7 +151,7 @@ SETTING[_internal] = "private"
             .unwrap_err()
             .downcast::<PyErr>()
             .unwrap();
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             assert!(error.is_instance_of::<PyRuntimeError>(py));
             assert!(error.to_string().contains("outside its expansion"));
             py.import("sys")

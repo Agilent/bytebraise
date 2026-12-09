@@ -1,15 +1,15 @@
 use crate::python::fixups::methods::fixup_oe_import;
-use pyo3::once_cell::GILOnceCell;
-use pyo3::prelude::PyModule;
+use pyo3::prelude::*;
+use pyo3::sync::PyOnceLock;
 use pyo3::types::PyDict;
-use pyo3::{Py, PyAny, PyResult, Python};
+use std::ffi::CString;
 
-static METHOD_POOL: GILOnceCell<Py<PyDict>> = GILOnceCell::new();
+static METHOD_POOL: PyOnceLock<Py<PyDict>> = PyOnceLock::new();
 
-pub fn method_pool(py: Python<'_>) -> &PyDict {
+pub fn method_pool<'py>(py: Python<'py>) -> &'py Bound<'py, PyDict> {
     METHOD_POOL
-        .get_or_init(py, || PyDict::new(py).into())
-        .as_ref(py)
+        .get_or_init(py, || PyDict::new(py).unbind())
+        .bind(py)
 }
 
 pub fn compile_function<C: AsRef<str>>(name: &str, code: C) -> PyResult<()> {
@@ -20,15 +20,9 @@ pub fn compile_function<C: AsRef<str>>(name: &str, code: C) -> PyResult<()> {
         fixup_oe_import(&mut code);
     }
 
-    Python::with_gil(|py| -> PyResult<()> {
-        let fun: Py<PyAny> = PyModule::from_code(py, &code, "", "")?
-            .getattr(name)?
-            .into();
-
-        method_pool(py).set_item(name, fun)?;
-
-        Ok(())
-    })?;
-
-    Ok(())
+    let code = CString::new(code)?;
+    Python::attach(|py| {
+        let function = PyModule::from_code(py, &code, c"", c"")?.getattr(name)?;
+        method_pool(py).set_item(name, function)
+    })
 }
