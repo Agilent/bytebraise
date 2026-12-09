@@ -91,7 +91,7 @@ OVERRIDES = "c"
     let d = eval(
         r#"
 B:c:d = "test"
-# In BitBake, overrides internally are purely [A-Z] characters, so :${Q} is not recorded as an override
+# A BitBake override starts with a lowercase ASCII letter or digit, so :${Q} stays in the key
 B:c:${Q} = "test"
 # tricky...
 OVERRIDES = "${Q}"

@@ -134,7 +134,7 @@ pub(crate) enum VariableExpressionKind {
     ///      B:scope = "V"
     // TODO: rename to normal override or something? It is also an override
     Assignment {
-        // Sequence of override strings, conforming to [a-z0-9]+
+        // Each override begins with an ASCII lowercase letter or digit.
         scope: Vec<String>,
     },
 }
@@ -171,16 +171,23 @@ impl VariableExpressionKind {
 
 pub(crate) fn parse_variable<V: AsRef<str>>(var: V) -> VariableExpression {
     let var = var.as_ref();
+    let captures = SETVAR_REGEX.captures(var);
+    let key = captures
+        .as_ref()
+        .map_or(var, |captures| captures.name("base").unwrap().as_str());
+    let parts = key.split(':').collect_vec();
+    let scope_start = parts[1..]
+        .iter()
+        .rposition(|part| !BITBAKE_OVERRIDE_REGEX.is_match(part))
+        .map_or(1, |index| index + 2);
+    let var_base = parts[..scope_start].join(":");
+    let scope = parts[scope_start..]
+        .iter()
+        .copied()
+        .map(String::from)
+        .collect();
 
-    if let Some(captures) = SETVAR_REGEX.captures(var) {
-        let base = captures.name("base").unwrap().as_str();
-        let parts = base.split(':').collect_vec();
-        let scope_start = parts
-            .iter()
-            .enumerate()
-            .skip(1)
-            .find_map(|(index, part)| BITBAKE_OVERRIDE_REGEX.is_match(part).then_some(index))
-            .unwrap_or(parts.len());
+    let kind = if let Some(captures) = captures {
         let operator = match captures.name("keyword").unwrap().as_str() {
             ":append" => OverrideOperator::Append,
             ":prepend" => OverrideOperator::Prepend,
@@ -195,34 +202,16 @@ pub(crate) fn parse_variable<V: AsRef<str>>(var: V) -> VariableExpression {
             .map(String::from)
             .collect();
 
-        return VariableExpression {
-            var_base: parts[..scope_start].join(":"),
-            kind: OverrideOperation {
-                scope: parts[scope_start..]
-                    .iter()
-                    .map(|part| String::from(*part))
-                    .collect(),
-                operator,
-                filter,
-            },
-        };
-    }
+        OverrideOperation {
+            scope,
+            operator,
+            filter,
+        }
+    } else {
+        Assignment { scope }
+    };
 
-    let parts = var.split(':').collect_vec();
-    let scope_start = parts[1..]
-        .iter()
-        .rposition(|part| !BITBAKE_OVERRIDE_REGEX.is_match(part))
-        .map_or(1, |index| index + 2);
-
-    VariableExpression {
-        var_base: parts[..scope_start].join(":"),
-        kind: Assignment {
-            scope: parts[scope_start..]
-                .iter()
-                .map(|part| String::from(*part))
-                .collect(),
-        },
-    }
+    VariableExpression { var_base, kind }
 }
 
 pub(crate) fn parse_statement<V: AsRef<str>>(
@@ -362,7 +351,7 @@ mod test {
         assert_eq!(parse_variable("A:append:a"), v!("A", append, filter = "a"));
         assert_eq!(
             parse_variable("A:append:X:prepend:y"),
-            v!("A", scope = "append:X", prepend, filter = "y")
+            v!("A:append:X", prepend, filter = "y")
         );
         assert_eq!(parse_variable("A:append:"), v!("A", append));
         assert_eq!(
@@ -398,7 +387,7 @@ mod test {
 
         assert_eq!(
             parse_variable("B:a:${q}:t:append:${p}:p"),
-            v!("B", scope = "a:${q}:t", append, filter = "${p}:p")
+            v!("B:a:${q}", scope = "t", append, filter = "${p}:p")
         );
     }
 
