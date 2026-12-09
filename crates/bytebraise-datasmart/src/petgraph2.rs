@@ -376,22 +376,14 @@ impl DataSmart {
 
         *self.active_overrides.get_mut() = None;
         self.unregister_overrides(var);
-        eprintln!("lookup: {:?}", &parsed);
 
         let Some(var_index) = self.vars.get(&parsed.var_base).copied() else {
             return Ok(());
         };
 
-        self.ds
-            .node_weight_mut(var_index)
-            .unwrap()
+        self.ds[var_index]
             .statements
-            .retain(|stmt| {
-                let Assignment { scope } = &stmt.lhs.kind else {
-                    return true;
-                };
-                scope.join(":") != parsed.override_string()
-            });
+            .retain(|stmt| stmt.lhs.override_scope() != parsed.override_scope());
 
         Ok(())
     }

@@ -34,6 +34,30 @@ TEST:a:b = "3"
 }
 
 #[test]
+fn deleting_a_key_removes_its_deferred_operations() {
+    let mut d = eval(
+        r#"
+TEST = "base"
+TEST:append = " base-append"
+TEST:b = "variant"
+TEST:b:append = " variant-append"
+OVERRIDES = "b"
+"#,
+    );
+
+    assert_eq!(
+        get_var!(&d, "TEST").as_deref(),
+        Some("variant variant-append base-append")
+    );
+    d.del_var("TEST:b").unwrap();
+    assert_eq!(get_var!(&d, "TEST:b"), None);
+    assert_eq!(get_var!(&d, "TEST").as_deref(), Some("base base-append"));
+
+    d.del_var("TEST").unwrap();
+    assert_eq!(get_var!(&d, "TEST"), None);
+}
+
+#[test]
 fn del_var_operators_1() {
     let mut d = eval(
         r#"
