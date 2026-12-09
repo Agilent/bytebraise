@@ -66,12 +66,12 @@ impl RSplitAll for &str {}
 pub fn split_keep<'a>(r: &Regex, text: &'a str) -> Vec<&'a str> {
     let mut result = Vec::new();
     let mut last = 0;
-    for (index, matched) in text.match_indices(r) {
-        if last != index {
-            result.push(&text[last..index]);
+    for matched in r.find_iter(text) {
+        if last != matched.start() {
+            result.push(&text[last..matched.start()]);
         }
-        result.push(matched);
-        last = index + matched.len();
+        result.push(matched.as_str());
+        last = matched.end();
     }
     if last < text.len() {
         result.push(&text[last..]);
@@ -123,4 +123,16 @@ pub fn replace_all<E>(
     }
     new.push_str(&haystack[last_match..]);
     Ok(new)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::split_keep;
+    use regex::Regex;
+
+    #[test]
+    fn split_keep_preserves_zero_width_matches_at_utf8_boundaries() {
+        let regex = Regex::new("").unwrap();
+        assert_eq!(split_keep(&regex, "é猫"), ["", "é", "", "猫", ""]);
+    }
 }
