@@ -190,3 +190,149 @@ B = "${A}"
     d.set_var("B", "fixed", true).unwrap();
     assert_eq!(get_var!(&d, "A").unwrap().as_deref(), Some("fixed"));
 }
+
+#[test]
+fn adding_updating_and_deleting_an_override_invalidates_its_owner() {
+    let mut d = eval(
+        r#"
+OVERRIDES = "b"
+A = "base"
+"#,
+    );
+
+    d.get_all_keys().unwrap();
+    assert_eq!(get_var!(&d, "A").unwrap().as_deref(), Some("base"));
+
+    for (assigned, expected) in [("variant", "variant"), ("updated", "updated")] {
+        d.set_var("A:b", assigned, true).unwrap();
+        assert!(d.active_overrides.borrow().is_some());
+        assert_eq!(cached(&d, Dependency::Variable("A")), None);
+        assert_eq!(get_var!(&d, "A").unwrap().as_deref(), Some(expected));
+    }
+
+    d.del_var("A:b").unwrap();
+    assert!(d.active_overrides.borrow().is_some());
+    assert_eq!(cached(&d, Dependency::Variable("A")), None);
+    assert_eq!(get_var!(&d, "A").unwrap().as_deref(), Some("base"));
+}
+
+#[test]
+fn only_relevant_writes_invalidate_filtered_operations_and_active_overrides() {
+    let mut d = eval(
+        r#"
+OVERRIDES = "${MODE}"
+MODE = ""
+A = "base"
+A:append:b = " extra"
+LITERAL = "plain"
+"#,
+    );
+
+    assert_eq!(get_var!(&d, "A").unwrap().as_deref(), Some("base"));
+    assert_eq!(get_var!(&d, "LITERAL").unwrap().as_deref(), Some("plain"));
+    d.set_var("UNRELATED", "other", true).unwrap();
+
+    assert!(d.active_overrides.borrow().is_some());
+    assert_eq!(
+        cached(&d, Dependency::Variable("A")),
+        Some(Some("base".into()))
+    );
+
+    d.set_var("MODE", "b", true).unwrap();
+    assert!(d.active_overrides.borrow().is_none());
+    assert_eq!(cached(&d, Dependency::Variable("A")), None);
+    assert_eq!(
+        cached(&d, Dependency::Variable("LITERAL")),
+        Some(Some("plain".into()))
+    );
+    assert_eq!(get_var!(&d, "A").unwrap().as_deref(), Some("base extra"));
+}
+
+#[test]
+fn override_invalidation_includes_inputs_used_only_in_the_first_pass() {
+    let mut d = eval(
+        r#"
+OVERRIDES = "${MODE}"
+OVERRIDES:b = "${HELD}"
+MODE = "b"
+HELD = "b"
+X = "base"
+X:b = "variant"
+"#,
+    );
+
+    assert_eq!(get_var!(&d, "X").unwrap().as_deref(), Some("variant"));
+    d.set_var("MODE", "", true).unwrap();
+
+    assert!(d.active_overrides.borrow().is_none());
+    assert_eq!(cached(&d, Dependency::Variable("X")), None);
+    assert_eq!(get_var!(&d, "X").unwrap().as_deref(), Some("base"));
+}
+
+#[test]
+fn a_nested_lookup_can_compute_overrides_without_caching_provisional_values() {
+    let mut d = eval(
+        r#"
+OUT = "${A}"
+OVERRIDES = "${A}"
+A = "b"
+A:b = "b:c"
+"#,
+    );
+
+    assert_eq!(get_var!(&d, "OUT").unwrap().as_deref(), Some("b:c"));
+    assert_eq!(
+        cached(&d, Dependency::Variable("A")),
+        Some(Some("b:c".into()))
+    );
+    assert_eq!(cached(&d, Dependency::Variable("OVERRIDES")), None);
+
+    // A and the active override set depend on each other.
+    d.set_var("A", "", true).unwrap();
+    assert!(d.active_overrides.borrow().is_none());
+    assert_eq!(cached(&d, Dependency::Variable("OUT")), None);
+    assert_eq!(get_var!(&d, "OUT").unwrap().as_deref(), Some(""));
+}
+
+#[test]
+fn unrelated_reads_remain_available_after_a_failed_override_calculation() {
+    let mut d = eval(
+        r#"
+OVERRIDES = "b"
+OVERRIDES:b = "${LOOP}"
+LOOP = "${LOOP}"
+A:b = "variant"
+LITERAL = "plain"
+"#,
+    );
+
+    assert!(get_var!(&d, "A").is_err());
+    assert!(d.get_all_keys().is_err());
+    assert!(d.active_overrides.borrow().is_none());
+    assert_eq!(get_var!(&d, "LITERAL").unwrap().as_deref(), Some("plain"));
+
+    d.set_var("LOOP", "b", true).unwrap();
+    assert_eq!(get_var!(&d, "A").unwrap().as_deref(), Some("variant"));
+}
+
+#[test]
+fn renaming_an_override_input_invalidates_source_and_destination_lookups() {
+    let mut d = eval(
+        r#"
+OVERRIDES = "${MODE}"
+MODE = "b"
+A = "base"
+A:b = "variant"
+"#,
+    );
+
+    assert_eq!(get_var!(&d, "A").unwrap().as_deref(), Some("variant"));
+    assert_eq!(get_var!(&d, "NEW_MODE").unwrap(), None);
+    d.rename_var("MODE", "NEW_MODE").unwrap();
+
+    assert!(d.active_overrides.borrow().is_none());
+    assert_eq!(cached(&d, Dependency::Variable("NEW_MODE")), None);
+    assert_eq!(get_var!(&d, "NEW_MODE").unwrap().as_deref(), Some("b"));
+    assert_eq!(get_var!(&d, "MODE").unwrap(), None);
+    assert_eq!(get_var!(&d, "A").unwrap().as_deref(), Some("base"));
+}

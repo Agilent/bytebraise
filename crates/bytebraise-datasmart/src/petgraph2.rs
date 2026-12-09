@@ -336,7 +336,6 @@ impl DataSmart {
             self.clear_runtime_overrides(&var)?;
         }
 
-        self.invalidate(Dependency::ActiveOverrides);
         let assignment_key = stmt_node.lhs.assignment_key();
         self.register_overrides(&assignment_key);
         let base = stmt_node.lhs.var_base.clone();
@@ -549,7 +548,6 @@ impl DataSmart {
             return Ok(());
         }
 
-        self.invalidate(Dependency::ActiveOverrides);
         self.invalidate(Dependency::Variable(var));
         self.unregister_overrides(var);
 
@@ -592,7 +590,6 @@ impl DataSmart {
             return;
         }
 
-        self.invalidate(Dependency::ActiveOverrides);
         self.invalidate(Dependency::Variable(old));
         self.invalidate(Dependency::Variable(new));
         if moved_assignment == Some(true) {
@@ -745,29 +742,27 @@ impl DataSmart {
             .expansion_cache
             .borrow_mut()
             .node(Dependency::ActiveOverrides);
-        self.expansion_cache.borrow_mut().begin(override_node);
-        defer! {
-            self.expansion_cache.borrow_mut().finish(false);
-        }
+        self.observe_dependencies(override_node, || {
+            // A failed expansion must not leave a provisional override set cached.
+            let pending = guard(&self.active_overrides, |active| {
+                active.borrow_mut().take();
+            });
 
-        // A failed expansion must not leave a provisional override set cached.
-        let pending = guard(&self.active_overrides, |active| {
-            active.borrow_mut().take();
-        });
-        for _ in 0..10 {
-            let overrides = get_var!(self, "OVERRIDES")?.unwrap_or_default();
-            let next = split_filter_empty(&overrides, ":")
-                .map(String::from)
-                .collect();
-            let mut active = self.active_overrides.borrow_mut();
-            if active.as_ref() == Some(&next) {
-                break;
+            // Keep dependencies from every pass, including the inputs to the initial selection.
+            for _ in 0..10 {
+                let overrides = get_var!(self, "OVERRIDES")?.unwrap_or_default();
+                let next = split_filter_empty(&overrides, ":")
+                    .map(String::from)
+                    .collect();
+                let mut active = self.active_overrides.borrow_mut();
+                if active.as_ref() == Some(&next) {
+                    break;
+                }
+                *active = Some(next);
             }
-            *active = Some(next);
-        }
-        ScopeGuard::into_inner(pending);
-
-        Ok(())
+            ScopeGuard::into_inner(pending);
+            Ok(())
+        })
     }
 
     #[tracing::instrument(skip(self), ret)]
