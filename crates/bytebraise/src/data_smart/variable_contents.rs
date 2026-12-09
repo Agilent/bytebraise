@@ -187,11 +187,7 @@ where
     T: std::cmp::Ord,
 {
     default fn from(value: BTreeSet<T>) -> Self {
-        <BTreeSet<T> as Into<VariableContents>>::into(
-            value
-                .into_iter()
-                .collect::<BTreeSet<_>>(),
-        )
+        <BTreeSet<T> as Into<VariableContents>>::into(value.into_iter().collect::<BTreeSet<_>>())
     }
 }
 
