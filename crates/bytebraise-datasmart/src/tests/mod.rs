@@ -1,5 +1,7 @@
 mod del_var;
 mod expand_keys;
+#[cfg(test)]
+mod expand_varref;
 mod keys;
 mod mixed_operators;
 mod quirks;

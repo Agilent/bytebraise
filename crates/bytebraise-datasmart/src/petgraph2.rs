@@ -3,7 +3,7 @@ Experimental implementation of BitBake data_smart with an ordered list of statem
 
 Implemented:
     - setVar/getVar/delVar
-    - expandKeys
+    - expandKeys/expandVarref
     - overrides
     - operators
     - string varflags
@@ -27,7 +27,7 @@ use crate::nodes::Variable;
 use crate::variable_operation::{NormalOperator, Operator, OverrideOperator};
 use crate::variable_parser::VariableExpressionKind::{Assignment, OverrideOperation};
 use crate::variable_parser::{BITBAKE_OVERRIDE_REGEX, parse_statement, parse_variable};
-use anyhow::bail;
+use anyhow::{Context, bail};
 use bytebraise_util::split::{replace_all, split_filter_empty, split_keep};
 use fxhash::FxHashMap;
 use indexmap::{IndexMap, IndexSet};
@@ -76,6 +76,8 @@ impl ExpansionState {
 pub struct DataSmart {
     ds: StableGraph<Variable, ()>,
     vars: FxHashMap<String, NodeIndex<DefaultIx>>,
+    // expand_varref uses insertion order. Deleted keys keep their place.
+    key_order: IndexSet<String>,
     // Ordinary flags use literal keys, including colons, and can exist without a variable value.
     varflags: FxHashMap<String, FxHashMap<String, VarFlag>>,
     override_registrations: FxHashMap<String, Vec<OverrideRegistration>>,
@@ -180,6 +182,7 @@ impl DataSmart {
         DataSmart {
             ds: StableGraph::new(),
             vars: FxHashMap::default(),
+            key_order: IndexSet::new(),
             varflags: FxHashMap::default(),
             override_registrations: FxHashMap::default(),
             expansion_cache: RefCell::default(),
@@ -359,6 +362,7 @@ impl DataSmart {
 
         statements.push(stmt_node);
         self.invalidate(Dependency::Variable(&assignment_key));
+        self.key_order.insert(assignment_key);
 
         Ok(Some(var_index))
     }
@@ -407,6 +411,7 @@ impl DataSmart {
     }
 
     fn var_flag_mut(&mut self, var: &str, flag: &str) -> &mut VarFlag {
+        self.key_order.insert(var.to_owned());
         self.varflags
             .entry(var.to_owned())
             .or_default()
@@ -537,6 +542,7 @@ impl DataSmart {
     #[tracing::instrument(skip(self), ret)]
     pub fn del_var<S: AsRef<str> + Debug>(&mut self, var: S) -> DataSmartResult<()> {
         let var = var.as_ref();
+        self.key_order.insert(var.to_owned());
         self.remove_var_flags(var);
 
         let parsed = parse_variable(var);
@@ -618,6 +624,7 @@ impl DataSmart {
         }
         self.unregister_overrides(old);
         self.remove_var_flags(old);
+        self.key_order.insert(old.to_owned());
     }
 
     // Return whether the moved statements included an assignment to the exact source key.
@@ -683,8 +690,31 @@ impl DataSmart {
         if destination_key != new {
             self.invalidate(Dependency::Variable(&destination_key));
         }
+        self.key_order.insert(destination_key);
 
         Some(moved_assignment)
+    }
+
+    /// Replace references in stored values with the referenced variable's current unexpanded value.
+    pub fn expand_varref<S: AsRef<str>>(&mut self, variable: S) -> DataSmartResult<()> {
+        let variable = variable.as_ref();
+        let reference = format!("${{{variable}}}");
+        let value = get_var!(self, variable, expand = false)?;
+        let keys = self.key_order.iter().cloned().collect_vec();
+
+        for key in keys {
+            let Some(referrer) = get_var!(self, &key, expand = false)? else {
+                continue;
+            };
+            if referrer.contains(&reference) {
+                let value = value.as_deref().with_context(|| {
+                    format!("cannot expand reference to unset variable {variable}")
+                })?;
+                self.set_var(key, referrer.replace(&reference, value), false)?;
+            }
+        }
+
+        Ok(())
     }
 
     #[tracing::instrument(skip_all)]
