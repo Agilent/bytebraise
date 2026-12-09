@@ -1,7 +1,7 @@
 [package]
 name = "bytebraise-syntax"
 description = "BitBake parsing, syntax, and AST definitions for bytebraise"
-version = "0.1.0"
+version = "0.1.1"
 
 edition.workspace = true
 repository.workspace = true
