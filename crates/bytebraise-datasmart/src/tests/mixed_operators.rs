@@ -2,6 +2,55 @@
 use crate::{evaluate::eval, macros::get_var};
 
 #[test]
+fn remove_runs_after_expansion_and_preserves_raw_reads() {
+    let d = eval(
+        r#"
+WORDS = "one two"
+EXPANDED = "${WORDS} rest"
+EXPANDED:remove = "one"
+LITERAL = "one two"
+LITERAL:remove = "one"
+        "#,
+    );
+
+    assert_eq!(
+        get_var!(&d, "EXPANDED", expand = false).unwrap().as_deref(),
+        Some("${WORDS} rest")
+    );
+    assert_eq!(
+        get_var!(&d, "LITERAL", expand = false).unwrap().as_deref(),
+        Some("one two")
+    );
+    assert_eq!(
+        get_var!(&d, "EXPANDED").unwrap().as_deref(),
+        Some(" two rest")
+    );
+    assert_eq!(get_var!(&d, "LITERAL").unwrap().as_deref(), Some(" two"));
+}
+
+#[test]
+fn only_removals_that_match_the_selected_variant_apply_to_its_parent() {
+    let d = eval(
+        r#"
+OVERRIDES = "a"
+MATCH:a = "x"
+MATCH:a:remove = "x"
+MATCH:append = " x"
+MISS:a = "base"
+MISS:a:remove = "x"
+MISS:append = " x"
+        "#,
+    );
+
+    assert_eq!(
+        get_var!(&d, "MATCH", expand = false).unwrap().as_deref(),
+        Some("x x")
+    );
+    assert_eq!(get_var!(&d, "MATCH").unwrap().as_deref(), Some(" "));
+    assert_eq!(get_var!(&d, "MISS").unwrap().as_deref(), Some("base x"));
+}
+
+#[test]
 fn remove_default_1() {
     let d = eval(
         r#"

@@ -85,6 +85,11 @@ struct OverrideRegistration {
     selector: Vec<String>,
 }
 
+struct ResolvedValue<'a> {
+    value: String,
+    removes: HashSet<&'a str>,
+}
+
 fn override_parents(key: &str) -> impl Iterator<Item = (&str, &str)> {
     key.match_indices(':')
         .rev()
@@ -210,34 +215,42 @@ impl DataSmart {
         f.write_all(output.as_bytes()).unwrap();
     }
 
-    fn apply_removes(&self, input: &str, removes: &HashSet<String>) -> DataSmartResult<String> {
-        // TODO only only content flag and if not parsing
-        let mut expanded_removes = HashMap::new();
-        for r in removes.iter() {
-            expanded_removes.insert(
-                r.clone(),
-                self.expand(r)?
-                    .split_whitespace()
-                    .map(|v| v.to_string())
-                    .collect::<Vec<_>>(),
-            );
+    fn expand_resolved<'a>(
+        &self,
+        value: &str,
+        removes: HashSet<&'a str>,
+    ) -> DataSmartResult<ResolvedValue<'a>> {
+        let value = self.expand(value)?;
+        if value.is_empty() || removes.is_empty() {
+            return Ok(ResolvedValue {
+                value,
+                removes: HashSet::new(),
+            });
         }
 
-        let mut val = String::new();
-        for v in split_keep(&WHITESPACE_REGEX, input) {
-            let mut skip = false;
-            for r in removes.iter() {
-                if expanded_removes.get(r).unwrap().contains(&v.to_string()) {
-                    //parser.removes.as_mut().unwrap().insert(r.clone());
-                    skip = true;
-                }
+        let mut expanded_removes = HashMap::new();
+        for expression in removes {
+            for word in self.expand(expression)?.split_whitespace() {
+                expanded_removes
+                    .entry(word.to_owned())
+                    .or_insert_with(Vec::new)
+                    .push(expression);
             }
-            if skip {
-                continue;
-            }
-            val += v;
         }
-        Ok(val)
+
+        let mut removes = HashSet::new();
+        let value = split_keep(&WHITESPACE_REGEX, &value)
+            .into_iter()
+            .filter(|word| {
+                if let Some(expressions) = expanded_removes.get(*word) {
+                    removes.extend(expressions.iter().copied());
+                    false
+                } else {
+                    true
+                }
+            })
+            .collect();
+        Ok(ResolvedValue { value, removes })
     }
 
     #[tracing::instrument(skip(self), ret)]
@@ -603,7 +616,26 @@ impl DataSmart {
         expand: bool,
         no_weak_default: bool,
     ) -> DataSmartResult<Option<String>> {
-        let var = var.as_ref();
+        let Some(resolved) = self.resolve_var(var.as_ref(), parsing, no_weak_default)? else {
+            return Ok(None);
+        };
+
+        if expand {
+            Ok(Some(
+                self.expand_resolved(&resolved.value, resolved.removes)?
+                    .value,
+            ))
+        } else {
+            Ok(Some(resolved.value))
+        }
+    }
+
+    fn resolve_var(
+        &self,
+        var: &str,
+        parsing: bool,
+        no_weak_default: bool,
+    ) -> DataSmartResult<Option<ResolvedValue<'_>>> {
         let parsed = parse_variable(var);
 
         // If an override-style operator is present, then it will never match so return None
@@ -629,7 +661,7 @@ impl DataSmart {
             && let Some(target) = select_override(registrations, override_state)
         {
             // Resolve the selected key with its own overrides and weak default.
-            get_var!(self, target, expand = false)?
+            self.resolve_var(target, false, false)?
         } else {
             None
         };
@@ -648,7 +680,13 @@ impl DataSmart {
 
         dbg!(&resolved_variable_operations);
 
-        let mut value = override_value;
+        let (mut value, mut removes) = if let Some(selected) = override_value {
+            // Carry only expressions that removed a word from the selected variant.
+            let expanded = self.expand_resolved(&selected.value, selected.removes)?;
+            (Some(selected.value), expanded.removes)
+        } else {
+            (None, HashSet::new())
+        };
         let mut weak_default = None;
 
         for op in resolved_variable_operations {
@@ -685,10 +723,7 @@ impl DataSmart {
 
                     match override_operator {
                         OverrideOperator::Remove => {
-                            if let Some(value) = &mut value {
-                                let removes = HashSet::from([rhs.clone()]);
-                                *value = self.apply_removes(value, &removes)?;
-                            }
+                            removes.insert(rhs.as_str());
                         }
                         OverrideOperator::Append => value.get_or_insert_default().push_str(rhs),
                         OverrideOperator::Prepend => {
@@ -699,12 +734,9 @@ impl DataSmart {
             }
         }
 
-        let value = value.or_else(|| weak_default.cloned());
-        if expand {
-            value.map(|value| self.expand(value)).transpose()
-        } else {
-            Ok(value)
-        }
+        Ok(value
+            .or_else(|| weak_default.cloned())
+            .map(|value| ResolvedValue { value, removes }))
     }
 
     pub fn get_all_keys(&self) -> DataSmartResult<Vec<String>> {
