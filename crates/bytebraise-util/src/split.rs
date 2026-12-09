@@ -1,66 +1,9 @@
 use regex::{Captures, Regex};
 use std::borrow::Cow;
-use std::iter::{Enumerate, Rev};
-use std::str;
-use std::str::Chars;
 
 pub fn split_filter_empty<'a>(input: &'a str, separator: &'a str) -> impl Iterator<Item = &'a str> {
     input.split(separator).filter(|v| !v.is_empty())
 }
-
-pub trait RSplitAll
-where
-    Self: AsRef<str>,
-{
-    /// Returns an iterator that produces all possible splits at the given character, moving from
-    /// right to left in the input.
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// use bytebraise_util::split::RSplitAll;
-    /// let input = "VAR_foo_bar_local";
-    /// let mut iter = input.rsplit_all('_');
-    /// assert_eq!(iter.next(), Some(("VAR_foo_bar", "local")));
-    /// assert_eq!(iter.next(), Some(("VAR_foo", "bar_local")));
-    /// assert_eq!(iter.next(), Some(("VAR", "foo_bar_local")));
-    /// assert_eq!(iter.next(), None);
-    /// ```
-    fn rsplit_all(&self, c: char) -> RSplit<'_> {
-        RSplit::new(self.as_ref(), c)
-    }
-}
-
-pub struct RSplit<'a> {
-    str: &'a str,
-    c: char,
-    iter: Enumerate<Rev<Chars<'a>>>,
-}
-
-impl<'a> RSplit<'a> {
-    pub fn new(str: &'a str, c: char) -> Self {
-        Self {
-            str,
-            c,
-            iter: str.chars().rev().enumerate(),
-        }
-    }
-}
-
-impl<'a> Iterator for RSplit<'a> {
-    type Item = (&'a str, &'a str);
-
-    fn next(&mut self) -> Option<Self::Item> {
-        let search = self.c;
-        self.iter.find(|(_, c)| *c == search).map(|(i, _)| {
-            // Fixup the index since Enumerate is operating on a Rev adaptor
-            let i = self.str.len() - i;
-            (&self.str[..i - 1], &self.str[i..])
-        })
-    }
-}
-
-impl RSplitAll for &str {}
 
 // https://stackoverflow.com/a/56923739
 pub fn split_keep<'a>(r: &Regex, text: &'a str) -> Vec<&'a str> {
