@@ -597,7 +597,7 @@ impl DataSmart {
         dbg!(&resolved_variable_operations);
 
         let mut operations = resolved_variable_operations.into_iter();
-        let resolved_start_value = operations.next()?;
+        let start = operations.next()?.stmt;
 
         #[derive(Debug)]
         enum RetValue {
@@ -632,20 +632,17 @@ impl DataSmart {
             }
         }
 
-        let mut ret = match resolved_start_value.stmt.resolved_operator() {
-            Operator::Normal(normal_operator) => match normal_operator {
-                NormalOperator::WeakDefault => {
-                    RetValue::WeakDefault(resolved_start_value.stmt.rhs.clone())
-                }
-                NormalOperator::PlusEqual => {
-                    RetValue::Eager(format!(" {}", resolved_start_value.stmt.rhs))
-                }
-                NormalOperator::EqualPlus => {
-                    RetValue::Eager(format!("{} ", resolved_start_value.stmt.rhs))
-                }
-                _ => RetValue::Eager(resolved_start_value.stmt.rhs.clone()),
-            },
-            _ => RetValue::Eager(resolved_start_value.stmt.rhs.clone()),
+        let mut ret = match start.resolved_operator() {
+            Operator::Normal(NormalOperator::WeakDefault) => {
+                RetValue::WeakDefault(start.rhs.clone())
+            }
+            Operator::Normal(NormalOperator::PlusEqual) => {
+                RetValue::Eager(format!(" {}", start.rhs))
+            }
+            Operator::Normal(NormalOperator::EqualPlus) => {
+                RetValue::Eager(format!("{} ", start.rhs))
+            }
+            _ => RetValue::Eager(start.rhs.clone()),
         };
 
         eprintln!("start value for get {:?} = {:?} ", parsed, ret,);
