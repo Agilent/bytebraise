@@ -60,19 +60,6 @@ static PYTHON_EXPANSION_REGEX: LazyLock<Regex> =
 static WHITESPACE_REGEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s").unwrap());
 
 #[derive(Debug)]
-struct ExpansionState {
-    visited: HashSet<String>,
-}
-
-impl ExpansionState {
-    pub fn new() -> Self {
-        ExpansionState {
-            visited: HashSet::new(),
-        }
-    }
-}
-
-#[derive(Debug)]
 pub struct DataSmart {
     ds: StableGraph<Variable, ()>,
     vars: FxHashMap<String, NodeIndex<DefaultIx>>,
@@ -82,7 +69,7 @@ pub struct DataSmart {
     varflags: FxHashMap<String, FxHashMap<String, VarFlag>>,
     override_registrations: FxHashMap<String, Vec<OverrideRegistration>>,
     expansion_cache: RefCell<ExpansionCache>,
-    expand_state: RefCell<Option<ExpansionState>>,
+    expanding_vars: RefCell<HashSet<String>>,
     active_overrides: RefCell<Option<IndexSet<String>>>,
     inside_compute_overrides: RefCell<()>,
 }
@@ -186,7 +173,7 @@ impl DataSmart {
             varflags: FxHashMap::default(),
             override_registrations: FxHashMap::default(),
             expansion_cache: RefCell::default(),
-            expand_state: RefCell::new(None),
+            expanding_vars: RefCell::default(),
             active_overrides: RefCell::new(None),
             inside_compute_overrides: RefCell::new(()),
         }
@@ -473,32 +460,9 @@ impl DataSmart {
 
     #[tracing::instrument(skip(self), ret)]
     pub fn expand<S: AsRef<str> + Debug>(&self, value: S) -> DataSmartResult<String> {
-        let value = value.as_ref();
+        let mut value = value.as_ref().to_owned();
 
-        // |expand_state| is used to track which variables are accessed during an expansion, across
-        // recursive calls to this method. The first (i.e. non-recursive) call to this method is
-        // responsible for setting up and tearing down the state.
-
-        // Create a scope guard that will clear out the expansion state upon scope exit
-        let scope = guard((), |()| {
-            RefCell::borrow_mut(&self.expand_state).take();
-        });
-
-        // Check if we are in the middle of recursion by seeing if the expand state exists yet
-        {
-            let mut s = RefCell::borrow_mut(&self.expand_state);
-            if s.is_none() {
-                // The expansion state doesn't exist yet, so create it
-                *s = Some(ExpansionState::new());
-            } else {
-                // Expansion state exists; defuse scope guard - we are not responsible for the state
-                ScopeGuard::into_inner(scope);
-            }
-        }
-
-        let mut value = value.to_string();
         while value.contains("${") {
-            //println!("{}EXPAND: {}", " ".repeat(level), value);
             let new_value = replace_all(
                 &VAR_EXPANSION_REGEX,
                 value.as_str(),
@@ -506,24 +470,19 @@ impl DataSmart {
                     let match_str = caps.get(0).unwrap().as_str();
                     let referenced_var = &match_str[2..match_str.len() - 1];
 
-                    //println!("{} expand: {}", " ".repeat(level), referenced_var);
+                    if !self
+                        .expanding_vars
+                        .borrow_mut()
+                        .insert(referenced_var.to_owned())
                     {
-                        let mut s = RefCell::borrow_mut(&self.expand_state);
-                        let set = s.as_mut().unwrap();
-                        if set.visited.contains(referenced_var) {
-                            return Err(DataSmartError::RecursiveReferenceError {
-                                var: referenced_var.to_string(),
-                            }
-                            .into());
-                        } else {
-                            set.visited.insert(referenced_var.to_string());
+                        return Err(DataSmartError::RecursiveReferenceError {
+                            var: referenced_var.to_owned(),
                         }
+                        .into());
                     }
 
                     defer! {
-                        let mut s = RefCell::borrow_mut(&self.expand_state);
-                        let set = s.as_mut().unwrap();
-                        set.visited.remove(referenced_var);
+                        self.expanding_vars.borrow_mut().remove(referenced_var);
                     }
 
                     Ok(get_var!(self, referenced_var)?.unwrap_or_else(|| match_str.to_owned()))
@@ -533,7 +492,7 @@ impl DataSmart {
             if value == new_value {
                 break;
             }
-            value = new_value.to_string();
+            value = new_value;
         }
 
         Ok(value)
@@ -766,9 +725,9 @@ impl DataSmart {
         }
 
         // The lookup that triggered this calculation can already be inside an expansion.
-        let caller_expansion = self.expand_state.take();
+        let caller_references = self.expanding_vars.take();
         defer! {
-            self.expand_state.replace(caller_expansion);
+            self.expanding_vars.replace(caller_references);
         }
 
         let override_node = self
