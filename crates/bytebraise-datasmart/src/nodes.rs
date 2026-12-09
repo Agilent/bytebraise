@@ -1,7 +1,7 @@
 use crate::variable_parser::StatementNode2;
 use std::fmt::{Display, Formatter};
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Variable {
     pub(crate) name: String,
     // Canonical declaration order for this variable and its override scopes.

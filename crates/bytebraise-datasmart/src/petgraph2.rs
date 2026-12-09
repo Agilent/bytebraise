@@ -75,7 +75,7 @@ pub struct DataSmart {
     inside_compute_overrides: RefCell<()>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 struct VarFlag {
     value: Option<Value>,
     weak_default: Option<Value>,
@@ -187,6 +187,18 @@ impl DataSmart {
             expanding_vars: RefCell::default(),
             active_overrides: RefCell::new(None),
             inside_compute_overrides: RefCell::new(()),
+        }
+    }
+
+    /// Copy the declarations into an independent datastore with empty caches.
+    pub fn snapshot(&self) -> Self {
+        Self {
+            ds: self.ds.clone(),
+            vars: self.vars.clone(),
+            key_order: self.key_order.clone(),
+            varflags: self.varflags.clone(),
+            override_registrations: self.override_registrations.clone(),
+            ..Self::new()
         }
     }
 

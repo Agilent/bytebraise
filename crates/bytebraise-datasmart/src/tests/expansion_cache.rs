@@ -8,6 +8,54 @@ fn cached(data: &DataSmart, key: Dependency<'_>) -> Option<Option<Value>> {
 }
 
 #[test]
+fn snapshots_copy_declarations_with_independent_caches_and_mutations() {
+    let mut source = eval(
+        r#"
+MODE = "target"
+OVERRIDES = "${MODE}"
+ITEM = "base"
+ITEM:target = "variant"
+ITEM[flag] = "${ITEM}"
+"#,
+    );
+    let item = Dependency::Variable("ITEM");
+    assert_eq!(
+        get_var!(&source, "ITEM").unwrap().as_deref(),
+        Some("variant")
+    );
+    assert!(cached(&source, item).is_some());
+
+    let mut copy = source.snapshot();
+    assert_eq!(cached(&copy, item), None);
+    assert!(copy.active_overrides.borrow().is_none());
+    assert_eq!(
+        copy.get_var_flag("ITEM", "flag", true, false)
+            .unwrap()
+            .as_deref(),
+        Some("variant")
+    );
+
+    copy.set_var("MODE", "", false).unwrap();
+    assert_eq!(get_var!(&copy, "ITEM").unwrap().as_deref(), Some("base"));
+    assert_eq!(
+        get_var!(&source, "ITEM").unwrap().as_deref(),
+        Some("variant")
+    );
+
+    source.del_var("ITEM").unwrap();
+    assert_eq!(
+        source.get_var_flag("ITEM", "flag", false, false).unwrap(),
+        None
+    );
+    assert_eq!(
+        copy.get_var_flag("ITEM", "flag", true, false)
+            .unwrap()
+            .as_deref(),
+        Some("base")
+    );
+}
+
+#[test]
 fn a_dependency_can_change_between_text_and_a_scalar() {
     let mut d = eval(
         r#"

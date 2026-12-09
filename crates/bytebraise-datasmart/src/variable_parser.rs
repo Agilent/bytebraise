@@ -16,7 +16,7 @@ static SETVAR_REGEX: LazyLock<Regex> = LazyLock::new(|| {
 
 /// Statement parsing resolves the kind of variable expression (LHS), which also has an effect on the
 /// recorded value (RHS), depending on combinations of operators.
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct StatementNode2 {
     pub(crate) lhs: VariableExpression,
     pub(crate) operator: NormalOperator,
