@@ -1,7 +1,7 @@
 #[cfg(test)]
 use crate::{
     errors::DataSmartError,
-    evaluate::{Evaluate, eval},
+    evaluate::{eval, evaluate_assignments},
     macros::get_var,
 };
 #[cfg(test)]
@@ -131,7 +131,7 @@ fn a_failed_immediate_assignment_preserves_the_previous_value() {
     d.set_var_value("NUMBER", crate::Value::Integer(1), false)
         .unwrap();
     let root = parse_bitbake_from_str(r#"VALUE := "${NUMBER}""#);
-    assert!(root.evaluate(&mut d).is_err());
+    assert!(evaluate_assignments(&root, &mut d).is_err());
     assert_eq!(
         d.get_var("VALUE", false, false, false).unwrap().as_deref(),
         Some("previous")

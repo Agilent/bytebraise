@@ -15,64 +15,54 @@ pub fn eval<D: AsRef<str>>(data: D) -> DataSmart {
     tracing::trace!(?parsed, "Parsed metadata");
 
     let mut d = DataSmart::new();
-    parsed.evaluate(&mut d).unwrap();
+    evaluate_assignments(&parsed, &mut d).unwrap();
     d
 }
 
-pub trait Evaluate {
-    fn evaluate(&self, d: &mut DataSmart) -> DataSmartResult<()>;
-}
-
-impl Evaluate for Root {
-    fn evaluate(&self, d: &mut DataSmart) -> DataSmartResult<()> {
-        for item in self.items() {
-            item.evaluate(d)?;
-        }
-
-        Ok(())
-    }
-}
-
-impl Evaluate for RootItem {
-    fn evaluate(&self, d: &mut DataSmart) -> DataSmartResult<()> {
-        match self {
-            RootItem::Assignment(e) => e.evaluate(d),
-            _ => bail!("unsupported metadata item: {}", self.syntax().text()),
+/// Apply the assignments in a parsed document in source order.
+///
+/// Encountering another kind of metadata item returns an error.
+pub fn evaluate_assignments(root: &Root, data: &mut DataSmart) -> DataSmartResult<()> {
+    for item in root.items() {
+        match item {
+            RootItem::Assignment(assignment) => evaluate_assignment(&assignment, data)?,
+            _ => bail!("unsupported metadata item: {}", item.syntax().text()),
         }
     }
+
+    Ok(())
 }
 
-impl Evaluate for Assignment {
-    fn evaluate(&self, data: &mut DataSmart) -> DataSmartResult<()> {
-        let ident = self.left();
-        let key = ident.identifier().syntax().text().to_string();
-        let mut rhs = self.right().value().to_string();
-        let operator = self.op().syntax().kind();
+/// Apply a single variable or flag assignment.
+pub fn evaluate_assignment(assignment: &Assignment, data: &mut DataSmart) -> DataSmartResult<()> {
+    let ident = assignment.left();
+    let key = ident.identifier().syntax().text().to_string();
+    let mut rhs = assignment.right().value().to_string();
+    let operator = assignment.op().syntax().kind();
 
-        if let Some(flag) = ident.varflag() {
-            return evaluate_flag_assignment(data, &key, flag.value(), operator, rhs);
-        }
-
-        let operator = match operator {
-            SyntaxKind::Equals => NormalOperator::Assign,
-            SyntaxKind::WeakEquals => NormalOperator::WeakDefault,
-            SyntaxKind::DefaultEquals => NormalOperator::Default,
-            SyntaxKind::EqualsDot => NormalOperator::EqualDot,
-            SyntaxKind::DotEquals => NormalOperator::DotEqual,
-            SyntaxKind::PlusEquals => NormalOperator::PlusEqual,
-            SyntaxKind::EqualsPlus => NormalOperator::EqualPlus,
-            SyntaxKind::ColonEquals => {
-                rhs = data
-                    .expand(&rhs)
-                    .with_context(|| format!("expanding {key} for immediate assignment"))?;
-                NormalOperator::Assign
-            }
-            _ => unreachable!(),
-        };
-
-        data.set_var_ex(key, rhs, true, operator)?;
-        Ok(())
+    if let Some(flag) = ident.varflag() {
+        return evaluate_flag_assignment(data, &key, flag.value(), operator, rhs);
     }
+
+    let operator = match operator {
+        SyntaxKind::Equals => NormalOperator::Assign,
+        SyntaxKind::WeakEquals => NormalOperator::WeakDefault,
+        SyntaxKind::DefaultEquals => NormalOperator::Default,
+        SyntaxKind::EqualsDot => NormalOperator::EqualDot,
+        SyntaxKind::DotEquals => NormalOperator::DotEqual,
+        SyntaxKind::PlusEquals => NormalOperator::PlusEqual,
+        SyntaxKind::EqualsPlus => NormalOperator::EqualPlus,
+        SyntaxKind::ColonEquals => {
+            rhs = data
+                .expand(&rhs)
+                .with_context(|| format!("expanding {key} for immediate assignment"))?;
+            NormalOperator::Assign
+        }
+        _ => unreachable!(),
+    };
+
+    data.set_var_ex(key, rhs, true, operator)?;
+    Ok(())
 }
 
 fn evaluate_flag_assignment(

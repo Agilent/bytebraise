@@ -1,6 +1,6 @@
 use bytebraise_datasmart::Value;
 use bytebraise_datasmart::errors::DataSmartError;
-use bytebraise_datasmart::evaluate::Evaluate;
+use bytebraise_datasmart::evaluate::evaluate_assignments;
 use bytebraise_datasmart::petgraph2::DataSmart;
 use bytebraise_syntax::parser::parse_bitbake_from_str;
 
@@ -88,9 +88,9 @@ fn metadata_defaults_preserve_scalars_and_concatenation_formats_them() {
         data.set_var_value("SETTING", initial.clone(), false)
             .unwrap();
         data.set_var_flag_value("SETTING", "flag", initial.clone());
-        parse_bitbake_from_str("SETTING ?= \"fallback\"\nSETTING[flag] ?= \"fallback\"")
-            .evaluate(&mut data)
-            .unwrap();
+        let defaults =
+            parse_bitbake_from_str("SETTING ?= \"fallback\"\nSETTING[flag] ?= \"fallback\"");
+        evaluate_assignments(&defaults, &mut data).unwrap();
 
         assert_eq!(
             data.get_var_value("SETTING", false, true, false).unwrap(),
@@ -102,11 +102,10 @@ fn metadata_defaults_preserve_scalars_and_concatenation_formats_them() {
             Some(initial)
         );
 
-        parse_bitbake_from_str(&format!(
+        let concatenation = parse_bitbake_from_str(&format!(
             "SETTING {operator} \"suffix\"\nSETTING[flag] {operator} \"suffix\""
-        ))
-        .evaluate(&mut data)
-        .unwrap();
+        ));
+        evaluate_assignments(&concatenation, &mut data).unwrap();
 
         assert_eq!(
             data.get_var("SETTING", false, true, false)

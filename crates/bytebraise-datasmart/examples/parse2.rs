@@ -3,7 +3,7 @@ use std::io::Read;
 use std::path::PathBuf;
 
 use bytebraise_datasmart::errors::DataSmartResult;
-use bytebraise_datasmart::evaluate::Evaluate;
+use bytebraise_datasmart::evaluate::evaluate_assignments;
 use bytebraise_datasmart::petgraph2::DataSmart;
 use bytebraise_syntax::parser::parse_bitbake_from_str;
 use clap::Parser;
@@ -26,7 +26,7 @@ fn main() -> DataSmartResult<()> {
     println!("{:#?}", &parsed);
 
     let mut d = DataSmart::new();
-    parsed.evaluate(&mut d)?;
+    evaluate_assignments(&parsed, &mut d)?;
     println!("{d:#?}");
 
     let v = get_var!(&d, "BBLAYERS")?;

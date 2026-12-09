@@ -1,5 +1,5 @@
 use crate::{
-    evaluate::{Evaluate, eval},
+    evaluate::{eval, evaluate_assignments},
     macros::get_var,
 };
 use bytebraise_syntax::parser::parse_bitbake_from_str;
@@ -249,8 +249,8 @@ B = "${B}"
 "#,
     );
 
-    let assignment = parse_bitbake_from_str(r#"A[dep] := "${B}""#);
-    assert!(assignment.evaluate(&mut d).is_err());
+    let root = parse_bitbake_from_str(r#"A[dep] := "${B}""#);
+    assert!(evaluate_assignments(&root, &mut d).is_err());
     assert_eq!(
         d.get_var_flag("A", "dep", false, false).unwrap().as_deref(),
         Some("previous")

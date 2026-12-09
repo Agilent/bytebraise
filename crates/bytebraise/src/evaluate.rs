@@ -2,6 +2,7 @@ use crate::{build, utils::which};
 use anyhow::{Context, bail};
 use bytebraise_datasmart::Value;
 use bytebraise_datasmart::errors::DataSmartResult;
+use bytebraise_datasmart::evaluate::evaluate_assignment;
 use bytebraise_datasmart::petgraph2::DataSmart;
 #[cfg(feature = "python")]
 use bytebraise_datasmart::python::compile_function;
@@ -37,7 +38,7 @@ impl Evaluate for Directive {
 
 impl Evaluate for Assignment {
     fn evaluate(&self, data: &mut DataSmart) -> DataSmartResult<()> {
-        bytebraise_datasmart::evaluate::Evaluate::evaluate(self, data)
+        evaluate_assignment(self, data)
     }
 }
 

@@ -1,5 +1,5 @@
 use crate::{
-    evaluate::{Evaluate, eval},
+    evaluate::{eval, evaluate_assignments},
     macros::get_var,
     petgraph2::DataSmart,
 };
@@ -19,7 +19,7 @@ BBFILE_PATTERNS += "^${LAYERDIR_RE}/"
         d.set_var("LAYERDIR", path, false).unwrap();
         d.set_var("LAYERDIR_RE", regex::escape(path), false)
             .unwrap();
-        layer_conf.evaluate(&mut d).unwrap();
+        evaluate_assignments(&layer_conf, &mut d).unwrap();
 
         d.expand_varref("LAYERDIR").unwrap();
         d.expand_varref("LAYERDIR_RE").unwrap();
