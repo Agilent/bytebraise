@@ -1,12 +1,10 @@
-use crate::variable_operation::Operator;
 use crate::variable_parser::StatementNode2;
-use std::cmp::Ordering;
 use std::fmt::{Display, Formatter};
 
 #[derive(Debug)]
 pub(crate) struct Variable {
     pub(crate) name: String,
-    // Canonical statement order. Evaluation derives its priority heap from this sequence.
+    // Canonical declaration order for this variable and its override scopes.
     pub(crate) statements: Vec<StatementNode2>,
 }
 
@@ -22,36 +20,5 @@ impl Variable {
             name: name.into(),
             statements: Vec::new(),
         }
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct ResolvedOperation<'a> {
-    pub(crate) stmt: &'a StatementNode2,
-}
-
-impl<'a> Ord for ResolvedOperation<'a> {
-    fn cmp(&self, other: &Self) -> Ordering {
-        let left = self.stmt.resolved_operator();
-        let right = other.stmt.resolved_operator();
-        match (left, right) {
-            // The FIFO heap preserves declaration order for immediate operations.
-            (Operator::Normal(_), Operator::Normal(_)) => Ordering::Equal,
-            _ => left.cmp(&right),
-        }
-    }
-}
-
-impl PartialEq for ResolvedOperation<'_> {
-    fn eq(&self, other: &Self) -> bool {
-        self.cmp(other).is_eq()
-    }
-}
-
-impl Eq for ResolvedOperation<'_> {}
-
-impl<'a> PartialOrd for ResolvedOperation<'a> {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
     }
 }

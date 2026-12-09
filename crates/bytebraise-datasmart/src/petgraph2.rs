@@ -1,6 +1,5 @@
 /*!
-Experimental algorithmic implementation of BitBake data_smart using a priority heap to encode
-operations.
+Experimental implementation of BitBake data_smart with an ordered list of statements per variable.
 
 Implemented:
     - setVar/getVar/delVar
@@ -24,12 +23,11 @@ use crate::errors::{DataSmartError, DataSmartResult};
 use crate::expansion_cache::{Dependency, ExpansionCache};
 use crate::keys_iter::KeysIter;
 use crate::macros::get_var;
-use crate::nodes::{ResolvedOperation, Variable};
+use crate::nodes::Variable;
 use crate::variable_operation::{NormalOperator, Operator, OverrideOperator};
 use crate::variable_parser::VariableExpressionKind::{Assignment, OverrideOperation};
 use crate::variable_parser::{BITBAKE_OVERRIDE_REGEX, parse_statement, parse_variable};
 use anyhow::bail;
-use bytebraise_util::fifo_heap::FifoHeap;
 use bytebraise_util::split::{replace_all, split_filter_empty, split_keep};
 use fxhash::FxHashMap;
 use indexmap::{IndexMap, IndexSet};
@@ -843,17 +841,24 @@ impl DataSmart {
             None
         };
 
-        let resolved_variable_operations: FifoHeap<ResolvedOperation> = statements
+        let mut operations: Vec<_> = statements
             .iter()
             .filter(|statement| statement.lhs.override_scope() == var_suffix)
             .filter(|statement| match &statement.lhs.kind {
                 Assignment { .. } => override_value.is_none(),
                 OverrideOperation { filter, .. } => !parsing && filter.is_subset(override_state),
             })
-            .map(|stmt| ResolvedOperation { stmt })
             .collect();
 
-        dbg!(&resolved_variable_operations);
+        // Stable sorting preserves declaration order within each evaluation phase.
+        operations.sort_by_key(|statement| match statement.resolved_operator() {
+            Operator::Normal(_) => 0,
+            Operator::Override(OverrideOperator::Append) => 1,
+            Operator::Override(OverrideOperator::Prepend) => 2,
+            Operator::Override(OverrideOperator::Remove) => 3,
+        });
+
+        dbg!(&operations);
 
         let (mut value, mut removes) = if let Some(selected) = override_value {
             // Carry only expressions that removed a word from the selected variant.
@@ -864,9 +869,9 @@ impl DataSmart {
         };
         let mut weak_default = None;
 
-        for op in resolved_variable_operations {
-            let rhs = &op.stmt.rhs;
-            match op.stmt.resolved_operator() {
+        for statement in operations {
+            let rhs = &statement.rhs;
+            match statement.resolved_operator() {
                 Operator::Normal(normal_operator) => match normal_operator {
                     NormalOperator::Assign => value = Some(rhs.clone()),
                     NormalOperator::Default => {

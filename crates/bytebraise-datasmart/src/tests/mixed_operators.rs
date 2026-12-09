@@ -2,6 +2,23 @@
 use crate::{evaluate::eval, macros::get_var};
 
 #[test]
+fn repeated_prepends_execute_in_declaration_order() {
+    let d = eval(
+        r#"
+A:prepend = "first "
+A:append = " tail"
+A = "base"
+A:prepend = "second "
+"#,
+    );
+
+    assert_eq!(
+        get_var!(&d, "A").unwrap().as_deref(),
+        Some("second first base tail")
+    );
+}
+
+#[test]
 fn remove_runs_after_expansion_and_preserves_raw_reads() {
     let d = eval(
         r#"

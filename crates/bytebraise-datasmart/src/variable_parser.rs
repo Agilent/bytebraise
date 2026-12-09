@@ -26,7 +26,7 @@ pub(crate) struct StatementNode2 {
 }
 
 impl StatementNode2 {
-    // The operator, used for fifo heap ordering
+    // Deferred statements take their operator from the variable expression.
     pub(crate) fn resolved_operator(&self) -> Operator {
         match &self.lhs.kind {
             OverrideOperation { operator, .. } => (*operator).into(),
