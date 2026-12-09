@@ -565,16 +565,17 @@ impl DataSmart {
             .iter()
             .filter_map(|statement| {
                 let stmt_scope = statement.lhs.kind.override_scope();
-                if stmt_scope != selected_scope.as_slice()
-                    && !(var_suffix.is_empty()
-                        && statement.is_override_operation()
-                        && stmt_scope.is_empty())
-                {
+                let is_override_operation = statement.is_override_operation();
+                let scope = if stmt_scope == selected_scope.as_slice() {
+                    OperationScope::Selected
+                } else if var_suffix.is_empty() && is_override_operation && stmt_scope.is_empty() {
+                    OperationScope::Unqualified
+                } else {
                     return None;
-                }
+                };
 
                 // If in parsing mode, filter out override operators
-                if parsing && statement.is_override_operation() {
+                if parsing && is_override_operation {
                     return None;
                 }
 
@@ -586,17 +587,10 @@ impl DataSmart {
                     return None;
                 }
 
-                let scope = if stmt_scope == selected_scope.as_slice() {
-                    OperationScope::Selected
-                } else {
-                    OperationScope::Unqualified
-                };
-                let ret = ResolvedOperation {
+                Some(ResolvedOperation {
                     scope,
                     stmt: statement,
-                };
-
-                Some(ret)
+                })
             })
             .collect();
 
