@@ -707,7 +707,7 @@ impl DataSmart {
 
         let mut old_keys = Vec::with_capacity(renames.len());
         for (old, new) in renames {
-            eprintln!("rename {old} to {new}");
+            tracing::trace!(%old, %new, "Rename expanded key");
             self.rename_key(&old, &new, false);
             old_keys.push(old);
         }
@@ -860,7 +860,7 @@ impl DataSmart {
             Operator::Override(OverrideOperator::Remove) => 3,
         });
 
-        dbg!(&operations);
+        tracing::trace!(var, ?operations, "Selected variable operations");
 
         let (mut value, mut pending_removals) = if let Some(selected) = override_value {
             // Carry only expressions that removed a word from the selected variant.
