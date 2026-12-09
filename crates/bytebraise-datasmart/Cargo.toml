@@ -11,9 +11,8 @@ license.workspace = true
 anyhow = "1"
 bytebraise-util = { path = "../bytebraise-util", version = "0.1.0" }
 bytebraise-syntax = { path = "../bytebraise-syntax", version = "0.1.0" }
-bytebraise-datasmart-macros = { path = "../bytebraise-datasmart-macros", version = "0.1.0" }
 default-args = "1"
-derive_more = { version = "2", features = ["full"] }
+derive_more = { version = "2", features = ["from"] }
 thiserror = "2"
 petgraph = "0.8.1"
 fxhash = "0.2.1"
@@ -23,13 +22,12 @@ scopeguard = "1"
 tracing = "0.1"
 regex = "1"
 
-test-log = { version = "0.2", features = ["trace"] }
-
 pyo3 = { version = "0.19.2", features = ["auto-initialize", "anyhow"], optional = true }
-clap = { version = "4.5.31", features = ["derive"] }
 
 [dev-dependencies]
+clap = { version = "4.5.31", features = ["derive"] }
 pretty_assertions = "1.4.1"
+test-log = { version = "0.2", features = ["trace"] }
 
 [features]
 default = []

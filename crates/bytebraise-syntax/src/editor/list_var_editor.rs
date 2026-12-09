@@ -4,22 +4,14 @@ use crate::syntax::ast::{AstNode, AstToken};
 use crate::syntax::ted::Position;
 use crate::syntax::{make, ted};
 use anyhow::Context;
-use maplit::hashset;
 use std::collections::HashSet;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-enum EditActionKind {
-    Set,
-    Add,
-    Remove,
-}
-
-// TODO: optionally make set
-struct EditAction {
-    values: HashSet<String>,
-    kind: EditActionKind,
+enum EditAction {
+    Add(String),
+    Remove(String),
 }
 
 pub struct ListVarEditor {
@@ -54,17 +46,11 @@ impl ListVarEditor {
     }
 
     pub fn add_value(&mut self, val: String) {
-        self.actions.push(EditAction {
-            kind: EditActionKind::Add,
-            values: hashset![val],
-        })
+        self.actions.push(EditAction::Add(val));
     }
 
     pub fn remove_value(&mut self, val: String) {
-        self.actions.push(EditAction {
-            kind: EditActionKind::Remove,
-            values: hashset![val],
-        })
+        self.actions.push(EditAction::Remove(val));
     }
 
     pub fn commit(&mut self) -> anyhow::Result<()> {
@@ -74,8 +60,8 @@ impl ListVarEditor {
             .collect::<Vec<_>>();
 
         // TODO split value
-        let values: HashSet<String> = match assignments.len() {
-            0 => hashset![],
+        let mut values: HashSet<String> = match assignments.len() {
+            0 => HashSet::new(),
             1 => assignments
                 .first()
                 .unwrap()
@@ -87,20 +73,16 @@ impl ListVarEditor {
             _ => unreachable!(),
         };
 
-        let values = self
-            .actions
-            .iter()
-            .fold(values, |mut values, action| match action.kind {
-                EditActionKind::Set => action.values.clone(),
-                EditActionKind::Add => {
-                    values.extend(action.values.clone());
-                    values
+        for action in &self.actions {
+            match action {
+                EditAction::Add(value) => {
+                    values.insert(value.clone());
                 }
-                EditActionKind::Remove => {
-                    values.retain(|v| !action.values.contains(v));
-                    values
+                EditAction::Remove(value) => {
+                    values.remove(value);
                 }
-            });
+            }
+        }
 
         // TODO optional sort
         let mut values = values.into_iter().collect::<Vec<_>>();

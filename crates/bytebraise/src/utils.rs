@@ -1,8 +1,5 @@
-use std::collections::HashSet;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-
-use lazy_static::lazy_static;
 
 use bytebraise_datasmart::petgraph2::DataSmart;
 
@@ -50,53 +47,4 @@ pub fn contains<'a, V: AsRef<str>, C: AsRef<str>>(
             false_value
         },
     )
-}
-
-lazy_static! {
-    static ref PRESERVED_ENVVARS_EXPORTED: Vec<&'static str> = vec![
-        "BB_TASKHASH",
-        "HOME",
-        "LOGNAME",
-        "PATH",
-        "PWD",
-        "SHELL",
-        "USER",
-        "LC_ALL",
-        "BBSERVER",
-    ];
-    static ref PRESERVED_ENVVARS: Vec<&'static str> = {
-        let mut ret = PRESERVED_ENVVARS_EXPORTED.clone();
-        ret.extend_from_slice(&[
-            "BBPATH",
-            "BB_PRESERVE_ENV",
-            "BB_ENV_WHITELIST",
-            "BB_ENV_EXTRAWHITE",
-        ]);
-        ret
-    };
-}
-
-pub fn approved_variables() -> Vec<String> {
-    if std::env::var("BB_PRESERVE_ENV").is_ok() {
-        return std::env::vars().map(|k| k.0).collect();
-    }
-
-    let mut approved: HashSet<String>;
-    if let Ok(allowlist) = std::env::var("BB_ENV_WHITELIST") {
-        approved = allowlist.split_whitespace().map(String::from).collect();
-        approved.insert(String::from("BB_ENV_WHITELIST"));
-    } else {
-        approved = PRESERVED_ENVVARS
-            .clone()
-            .iter()
-            .map(|s| String::from(*s))
-            .collect();
-    }
-
-    if let Ok(extra_allow) = std::env::var("BB_ENV_EXTRAWHITE") {
-        approved.extend(extra_allow.split_whitespace().map(String::from));
-        approved.insert(String::from("BB_ENV_EXTRAWHITE"));
-    }
-
-    approved.drain().collect()
 }

@@ -66,21 +66,3 @@ impl PartialOrd for Operator {
         Some(self.cmp(other))
     }
 }
-
-#[derive(Eq, PartialEq, Debug, Copy, Clone)]
-pub struct VariableOperation {
-    pub(crate) op_type: Operator,
-    pub(crate) idx: usize,
-}
-
-impl Ord for VariableOperation {
-    fn cmp(&self, other: &Self) -> Ordering {
-        self.op_type.cmp(&other.op_type)
-    }
-}
-
-impl PartialOrd for VariableOperation {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}

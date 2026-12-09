@@ -3,18 +3,13 @@ use std::iter::Peekable;
 use crate::syntax::ast::AstNode;
 use crate::syntax::ast::nodes::Root;
 use crate::syntax::syntax_kind::{SyntaxKind, syntax_kind_for_token_kind};
-use crate::syntax::syntax_node::{SyntaxElement, SyntaxNode};
+use crate::syntax::syntax_node::SyntaxNode;
 use bytebraise_lexer::lexer::tokenize;
-use rowan::{Checkpoint, GreenNodeBuilder, NodeOrToken};
+use rowan::{Checkpoint, GreenNodeBuilder};
 
 struct Parser<'text, I: Iterator<Item = (SyntaxKind, &'text str)>> {
     builder: GreenNodeBuilder<'static>,
     iter: Peekable<I>,
-}
-
-struct TaskContext {
-    is_python: bool,
-    is_fakeroot: bool,
 }
 
 impl<'text, I: Iterator<Item = (SyntaxKind, &'text str)>> Parser<'text, I> {
@@ -317,21 +312,6 @@ impl<'text, I: Iterator<Item = (SyntaxKind, &'text str)>> Parser<'text, I> {
         self.builder.finish_node();
 
         SyntaxNode::new_root(self.builder.finish())
-    }
-}
-
-fn print(indent: usize, element: SyntaxElement) {
-    let kind: SyntaxKind = element.kind();
-    print!("{:indent$}", "", indent = indent);
-    match element {
-        NodeOrToken::Node(node) => {
-            println!("- {kind:?}");
-            for child in node.children_with_tokens() {
-                print(indent + 2, child);
-            }
-        }
-
-        NodeOrToken::Token(token) => println!("- {:?} {:?}", token.text(), kind),
     }
 }
 

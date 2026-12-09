@@ -161,16 +161,3 @@ pub mod support {
             .find_map(N::cast)
     }
 }
-
-// fn ast_from_text<N: AstNode>(text: &str) -> N {
-//     let parse = SourceFile::parse(text);
-//     let node = match parse.tree().syntax().descendants().find_map(N::cast) {
-//         Some(it) => it,
-//         None => {
-//             panic!("Failed to make ast node `{}` from text {}", std::any::type_name::<N>(), text)
-//         }
-//     };
-//     let node = node.clone_subtree();
-//     assert_eq!(node.syntax().text_range().start(), 0.into());
-//     node
-// }

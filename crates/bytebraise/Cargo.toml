@@ -11,14 +11,13 @@ license.workspace = true
 
 [dependencies]
 anyhow = "1"
-clap = { version = "4", features = ["derive"] }
-lazy_static = "1"
 regex = { version = "1" }
 
 bytebraise-syntax = { path = "../bytebraise-syntax", version = "0.1.0" }
 bytebraise-datasmart = { path = "../bytebraise-datasmart", version = "0.1.0" }
 
 [dev-dependencies]
+clap = { version = "4", features = ["derive"] }
 tempfile = "3"
 
 [features]

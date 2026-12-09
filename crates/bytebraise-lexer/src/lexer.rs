@@ -394,8 +394,6 @@ enum LexingPythonDefSubState {
 }
 
 pub struct BitbakeLexer<'input> {
-    #[allow(unused)]
-    input: &'input str,
     muncher: Muncher<'input>,
     pub(crate) token: Token,
     skip_whitespace: bool,
@@ -409,7 +407,6 @@ impl<'input> BitbakeLexer<'input> {
 
     pub fn new(input: &'input str, skip_whitespace: bool) -> BitbakeLexer<'input> {
         let mut ret = BitbakeLexer {
-            input,
             muncher: Muncher::new(input),
             skip_whitespace,
             token: Token {
@@ -431,7 +428,6 @@ impl<'input> BitbakeLexer<'input> {
 
         if self.skip_whitespace && self.token.is_whitespace() {
             self.advance();
-            if self.token.is_end_of_input() {}
         }
     }
 

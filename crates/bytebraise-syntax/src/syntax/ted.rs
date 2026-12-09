@@ -1,10 +1,7 @@
 // This module adapted from Rust Analyzer (https://github.com/rust-analyzer/rust-analyzer), which
 // is under MIT license.
 
-//! Primitive tree editor, ed for trees.
-//!
-//! The `_raw`-suffixed functions insert elements as is, unsuffixed versions fix
-//! up elements around the edges.
+//! Primitive syntax-tree editing operations.
 use crate::syntax::syntax_node::{SyntaxElement, SyntaxNode, SyntaxToken};
 use std::{mem, ops::RangeInclusive};
 
@@ -80,17 +77,6 @@ pub fn insert_raw(position: Position, elem: impl Element) {
     insert_all_raw(position, vec![elem.syntax_element()]);
 }
 pub fn insert_all(position: Position, elements: Vec<SyntaxElement>) {
-    // TODO: need to care about whitespace?
-    // if let Some(first) = elements.first() {
-    //     if let Some(ws) = ws_before(&position, first) {
-    //         elements.insert(0, ws.into());
-    //     }
-    // }
-    // if let Some(last) = elements.last() {
-    //     if let Some(ws) = ws_after(&position, last) {1`
-    //         elements.push(ws.into());
-    //     }
-    // }
     insert_all_raw(position, elements);
 }
 pub fn insert_all_raw(position: Position, elements: Vec<SyntaxElement>) {
@@ -144,63 +130,3 @@ pub fn append_child_raw(node: &(impl Into<SyntaxNode> + Clone), child: impl Elem
     let position = Position::last_child_of(node);
     insert_raw(position, child);
 }
-
-// fn ws_before(position: &Position, new: &SyntaxElement) -> Option<SyntaxToken> {
-//     let prev = match &position.repr {
-//         PositionRepr::FirstChild(_) => return None,
-//         PositionRepr::After(it) => it,
-//     };
-//
-//     if prev.kind() == T!['{'] && new.kind() == SyntaxKind::USE {
-//         if let Some(item_list) = prev.parent().and_then(ast::ItemList::cast) {
-//             let mut indent = IndentLevel::from_element(&item_list.syntax().clone().into());
-//             indent.0 += 1;
-//             return Some(make::tokens::whitespace(&format!("\n{}", indent)));
-//         }
-//     }
-//
-//     if prev.kind() == T!['{'] && ast::Stmt::can_cast(new.kind()) {
-//         if let Some(stmt_list) = prev.parent().and_then(ast::StmtList::cast) {
-//             let mut indent = IndentLevel::from_element(&stmt_list.syntax().clone().into());
-//             indent.0 += 1;
-//             return Some(make::tokens::whitespace(&format!("\n{}", indent)));
-//         }
-//     }
-//
-//     ws_between(prev, new)
-// }
-//
-// fn ws_after(position: &Position, new: &SyntaxElement) -> Option<SyntaxToken> {
-//     let next = match &position.repr {
-//         PositionRepr::FirstChild(parent) => parent.first_child_or_token()?,
-//         PositionRepr::After(sibling) => sibling.next_sibling_or_token()?,
-//     };
-//     ws_between(new, &next)
-// }
-//
-// fn ws_between(left: &SyntaxElement, right: &SyntaxElement) -> Option<SyntaxToken> {
-//     if left.kind() == SyntaxKind::WHITESPACE || right.kind() == SyntaxKind::WHITESPACE {
-//         return None;
-//     }
-//     if right.kind() == T![;] || right.kind() == T![,] {
-//         return None;
-//     }
-//     if left.kind() == T![<] || right.kind() == T![>] {
-//         return None;
-//     }
-//     if left.kind() == T![&] && right.kind() == SyntaxKind::LIFETIME {
-//         return None;
-//     }
-//     if right.kind() == SyntaxKind::GENERIC_ARG_LIST {
-//         return None;
-//     }
-//
-//     if right.kind() == SyntaxKind::USE {
-//         let mut indent = IndentLevel::from_element(left);
-//         if left.kind() == SyntaxKind::USE {
-//             indent.0 = IndentLevel::from_element(right).0.max(indent.0);
-//         }
-//         return Some(make::tokens::whitespace(&format!("\n{}", indent)));
-//     }
-//     Some(make::tokens::single_space())
-// }

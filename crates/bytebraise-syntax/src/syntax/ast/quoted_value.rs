@@ -3,7 +3,6 @@ use std::fmt::Debug;
 use std::ops::Range;
 
 use cow_utils::CowUtils;
-use derive_builder::Builder;
 use itertools::Itertools;
 use nested_intervals::IntervalSet;
 use rowan::{TextRange, TextSize};
@@ -143,56 +142,4 @@ impl QuotedValue {
             })
             .collect::<Vec<_>>()
     }
-}
-
-#[derive(Debug, Builder, Clone)]
-#[builder(setter(into))]
-pub struct QuotedValueFormat {
-    packing: SubValuePacking,
-    closing_quote_on_own_line: bool,
-    alignment: SubValueAlignment,
-}
-
-impl Default for QuotedValueFormat {
-    fn default() -> Self {
-        Self {
-            alignment: SubValueAlignment::default(),
-            closing_quote_on_own_line: true,
-            packing: SubValuePacking::default(),
-        }
-    }
-}
-
-/// Controls how to layout multiple space-separated values.
-#[derive(Debug, Default, Clone)]
-pub enum SubValuePacking {
-    Off,
-    #[default]
-    OnePerLine,
-    Wrapped {
-        line_width: usize,
-    },
-}
-
-#[derive(Debug, Clone)]
-pub enum SubValueAlignment {
-    WithOperator,
-    WithFirstSubValue,
-    Indented { indent: usize },
-}
-
-impl Default for SubValueAlignment {
-    fn default() -> Self {
-        SubValueAlignment::Indented { indent: 4 }
-    }
-}
-
-pub struct QuotedValueBuilder {
-    sub_values: Vec<String>,
-}
-
-fn ff() {
-    let _b = QuotedValueFormatBuilder::default()
-        .alignment(SubValueAlignment::WithFirstSubValue)
-        .build();
 }

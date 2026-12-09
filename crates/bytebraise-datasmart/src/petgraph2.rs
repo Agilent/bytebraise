@@ -22,7 +22,6 @@ Major todos:
 use crate::Value;
 use crate::errors::{DataSmartError, DataSmartResult};
 use crate::expansion_cache::{Dependency, ExpansionCache};
-use crate::keys_iter::KeysIter;
 use crate::macros::get_var;
 use crate::nodes::Variable;
 use crate::variable_operation::{NormalOperator, Operator, OverrideOperator};
@@ -1293,9 +1292,5 @@ impl DataSmart {
         }
 
         Ok(keys.into_iter().sorted().collect_vec())
-    }
-
-    pub fn keys(&self) -> KeysIter {
-        todo!();
     }
 }

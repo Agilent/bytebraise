@@ -1,5 +1,5 @@
 use std::collections::BTreeSet;
-use std::ops::{Bound, RangeBounds};
+use std::ops::Bound;
 
 #[derive(Clone, Debug)]
 pub struct FifoHeap<T> {
