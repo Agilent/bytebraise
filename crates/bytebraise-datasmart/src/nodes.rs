@@ -46,25 +46,16 @@ impl Variable {
     }
 }
 
-#[derive(Debug, Copy, Clone, Eq, Ord, PartialEq, PartialOrd)]
-pub(crate) enum OperationScope {
-    Selected,
-    Unqualified,
-}
-
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct ResolvedOperation<'a> {
-    pub(crate) scope: OperationScope,
     pub(crate) stmt: &'a StatementNode2,
 }
 
 impl<'a> Ord for ResolvedOperation<'a> {
     fn cmp(&self, other: &Self) -> Ordering {
-        self.scope.cmp(&other.scope).then(
-            self.stmt
-                .resolved_operator()
-                .cmp(&other.stmt.resolved_operator()),
-        )
+        self.stmt
+            .resolved_operator()
+            .cmp(&other.stmt.resolved_operator())
     }
 }
 

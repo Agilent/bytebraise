@@ -3,7 +3,6 @@ use crate::variable_parser::VariableExpressionKind::{Assignment, OverrideOperati
 use indexmap::IndexSet;
 use itertools::Itertools;
 use regex::Regex;
-use std::borrow::Cow;
 use std::sync::LazyLock;
 
 pub(crate) static BITBAKE_OVERRIDE_REGEX: LazyLock<Regex> =
@@ -141,30 +140,6 @@ pub(crate) enum VariableExpressionKind {
 }
 
 impl VariableExpressionKind {
-    pub(crate) fn is_active(
-        &self,
-        override_selection_context: &Cow<IndexSet<String>>,
-        active_overrides: &Cow<IndexSet<String>>,
-    ) -> bool {
-        match &self {
-            OverrideOperation { filter, scope, .. } => {
-                let scope_set: IndexSet<String> = scope.iter().cloned().collect();
-
-                // For scope, consider selection context (active set + direct variant lookup)
-                let lhs_valid = scope_set.is_subset(override_selection_context);
-
-                // For filter, consider active override set
-                let rhs_valid = filter.is_subset(active_overrides);
-
-                rhs_valid && lhs_valid
-            }
-            Assignment { scope } => {
-                let scope_set: IndexSet<String> = scope.iter().cloned().collect();
-                scope_set.is_subset(override_selection_context)
-            }
-        }
-    }
-
     pub(crate) fn override_scope(&self) -> &[String] {
         match self {
             OverrideOperation { scope, .. } => scope.as_slice(),

@@ -427,7 +427,7 @@ OVERRIDES = "a:b"
     }
 
     #[test]
-    fn override_reduction_collision_uses_insertion_order() {
+    fn override_lookup_resolves_selected_variants_recursively() {
         let d = eval(
             r#"
 TEST:a:a:a = "first"
@@ -435,7 +435,7 @@ TEST:a:a = "second"
 OVERRIDES = "a"
             "#,
         );
-        assert_eq!(get_var!(&d, "TEST"), Some("second".into()));
+        assert_eq!(get_var!(&d, "TEST"), Some("first".into()));
 
         let d = eval(
             r#"
