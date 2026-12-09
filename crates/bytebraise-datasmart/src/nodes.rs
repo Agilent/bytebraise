@@ -1,9 +1,7 @@
-use crate::variable_operation::{Operator, VariableOperation};
+use crate::variable_operation::Operator;
 use crate::variable_parser::StatementNode2;
-use bytebraise_util::fifo_heap::FifoHeap;
 use std::cell::RefCell;
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
 use std::fmt::{Display, Formatter};
 
 #[derive(Debug)]
@@ -12,21 +10,6 @@ pub(crate) struct Variable {
     // Canonical statement order. Evaluation derives its priority heap from this sequence.
     pub(crate) statements: Vec<StatementNode2>,
     pub(crate) cached_value: RefCell<Option<String>>,
-    // map of varflag name => heap of operations
-    // for example, in:
-    //   A[depends] = "q'
-    // the varflag name is 'depends', and a single operation is added to assign "q"
-
-    // TODO: unlike with the implicit _content vargflag (which is covered by the first-class citizen
-    //  `operations`), varflag operations do not care about `OVERRIDES`. However, we still make use of
-    //  the operation lhs, since you can do stuff like this:
-    //      A[depends] = "q"
-    //      A:pn-specific[depends] = "d"
-    //  Calling get_var_flag on "A" in the context of 'specific' recipe does NOT however return "d".
-    //  Calling get_var_flag "A:pn-specific" does give "d", however.
-    //  This is kind of confusiong, so perhaps we shouldn't blinding re-use `VariableOperation` here,
-    //  since the semantics are so different.
-    pub(crate) varflags: BTreeMap<String, FifoHeap<VariableOperation>>, // TODO: iterative cache for OVERRIDES
 }
 
 impl Display for Variable {
@@ -41,7 +24,6 @@ impl Variable {
             name: name.into(),
             statements: Vec::new(),
             cached_value: RefCell::new(None),
-            varflags: BTreeMap::new(),
         }
     }
 }

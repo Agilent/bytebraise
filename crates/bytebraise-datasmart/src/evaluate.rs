@@ -54,17 +54,21 @@ fn evaluate_assignment_expression(
 ) -> DataSmartResult<()> {
     let ident = expr.left();
     let key = ident.identifier().syntax().text().to_string();
-    let varflag_text = ident.varflag().map(|v| v.value().to_string());
-    if varflag_text.is_some() {
-        unimplemented!("{:?}", varflag_text);
-    }
-
     let assigned_value = expr.right().value().to_string();
 
     if is_exported {
         unimplemented!();
         // TODO literal 1, not string "1"
         // data.set_var_flag(&key, "export", "1")?;
+    }
+
+    if let Some(flag) = ident.varflag() {
+        match expr.op().syntax().kind() {
+            SyntaxKind::Equals => data.set_var_flag(&key, flag.value(), assigned_value),
+            operator => unimplemented!("{operator:?} on a variable flag"),
+        }
+
+        return Ok(());
     }
 
     match expr.op().syntax().kind() {

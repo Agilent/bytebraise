@@ -5,6 +5,8 @@ mod mixed_operators;
 mod quirks;
 mod rename_var;
 mod values;
+#[cfg(test)]
+mod varflags;
 
 #[cfg(test)]
 mod test {

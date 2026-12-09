@@ -7,6 +7,7 @@ Implemented:
     - expandKeys
     - overrides
     - operators
+    - string varflags
 
 Major todos:
     - Caching
@@ -16,7 +17,6 @@ Major todos:
             d.setVar("TEST2:append", 2)
             bb.fatal("TEST2 = " + str(d.getVar("TEST2")))
         }
-    - Varflags
     - Variable history
 */
 
@@ -73,10 +73,18 @@ impl ExpansionState {
 pub struct DataSmart {
     ds: StableGraph<Variable, ()>,
     vars: FxHashMap<String, NodeIndex<DefaultIx>>,
+    // Ordinary flags use literal keys, including colons, and can exist without a variable value.
+    varflags: FxHashMap<String, FxHashMap<String, VarFlag>>,
     override_registrations: FxHashMap<String, Vec<OverrideRegistration>>,
     expand_state: RefCell<Option<ExpansionState>>,
     active_overrides: RefCell<Option<IndexSet<String>>>,
     inside_compute_overrides: RefCell<()>,
+}
+
+#[derive(Debug, Default)]
+struct VarFlag {
+    value: Option<String>,
+    weak_default: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -168,6 +176,7 @@ impl DataSmart {
         DataSmart {
             ds: StableGraph::new(),
             vars: FxHashMap::default(),
+            varflags: FxHashMap::default(),
             override_registrations: FxHashMap::default(),
             expand_state: RefCell::new(None),
             active_overrides: RefCell::new(None),
@@ -332,6 +341,52 @@ impl DataSmart {
         self.set_var_ex(var, value, parsing, NormalOperator::Assign)
     }
 
+    /// Set an ordinary string flag on the exact variable key.
+    pub fn set_var_flag(&mut self, var: &str, flag: &str, value: impl Into<String>) {
+        self.varflags
+            .entry(var.to_owned())
+            .or_default()
+            .entry(flag.to_owned())
+            .or_default()
+            .value = Some(value.into());
+    }
+
+    /// Read an ordinary flag on the exact variable key, optionally expanding its value.
+    pub fn get_var_flag(
+        &self,
+        var: &str,
+        flag: &str,
+        expand: bool,
+        no_weak_default: bool,
+    ) -> DataSmartResult<Option<String>> {
+        let Some(flag) = self.varflags.get(var).and_then(|flags| flags.get(flag)) else {
+            return Ok(None);
+        };
+
+        let weak_default = flag.weak_default.as_deref().filter(|_| !no_weak_default);
+        let Some(value) = flag.value.as_deref().or(weak_default) else {
+            return Ok(None);
+        };
+
+        if expand {
+            self.expand(value).map(Some)
+        } else {
+            Ok(Some(value.to_owned()))
+        }
+    }
+
+    /// Delete an explicitly set flag and its weak default, if any.
+    pub fn del_var_flag(&mut self, var: &str, flag: &str) {
+        if let Some(flags) = self.varflags.get_mut(var)
+            && flags.get(flag).is_some_and(|flag| flag.value.is_some())
+        {
+            flags.remove(flag);
+            if flags.is_empty() {
+                self.varflags.remove(var);
+            }
+        }
+    }
+
     #[tracing::instrument(skip(self), ret)]
     pub fn expand<S: AsRef<str> + Debug>(&self, value: S) -> DataSmartResult<String> {
         let value = value.as_ref();
@@ -403,11 +458,11 @@ impl DataSmart {
     #[tracing::instrument(skip(self), ret)]
     pub fn del_var<S: AsRef<str> + Debug>(&mut self, var: S) -> DataSmartResult<()> {
         let var = var.as_ref();
+        self.varflags.remove(var);
+
         let parsed = parse_variable(var);
 
-        // In bitbake, delVar with an override operation doesn't work:
-        //    d.delVar("TEST:append")
-        // so calls like that have no effect.
+        // Deleting a literal key like "TEST:append" leaves deferred operations on TEST intact.
         if matches!(parsed.kind, OverrideOperation { .. }) {
             return Ok(());
         }
@@ -482,6 +537,7 @@ impl DataSmart {
             self.register_overrides(new);
         }
         self.unregister_overrides(old);
+        self.varflags.remove(old);
     }
 
     // Return whether the moved statements included an assignment to the exact source key.
@@ -748,6 +804,7 @@ impl DataSmart {
             .node_weights()
             .flat_map(|variable| &variable.statements)
             .map(|stmt| stmt.lhs.assignment_key())
+            .chain(self.varflags.keys().cloned())
             .collect();
 
         if let Some(active_overrides) = override_state.as_ref() {
