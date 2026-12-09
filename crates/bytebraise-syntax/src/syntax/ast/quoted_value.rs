@@ -93,7 +93,7 @@ impl QuotedValue {
         self.raw_value().cow_replace("\\\n", "")
     }
 
-    ///
+    /// Source ranges of the lines separated by escaped newlines.
     pub fn line_ranges(&self) -> Vec<TextRange> {
         // Absolute range of the text between the quotes
         let range = self.text_range_between_quotes();
