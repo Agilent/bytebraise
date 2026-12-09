@@ -160,11 +160,12 @@ where
     VariableContents: From<T>,
 {
     default fn from(value: HashMap<String, T>) -> Self {
-        value
-            .into_iter()
-            .map(|(k, v)| (k, <T as Into<T>>::into(v)))
-            .collect::<BTreeMap<String, _>>()
-            .into()
+        Self::Map(
+            value
+                .into_iter()
+                .map(|(key, value)| (key, Self::from(value)))
+                .collect(),
+        )
     }
 }
 
@@ -173,11 +174,12 @@ where
     VariableContents: From<T>,
 {
     default fn from(value: BTreeMap<String, T>) -> Self {
-        value
-            .into_iter()
-            .map(|(k, v)| (k, <T as Into<T>>::into(v)))
-            .collect::<BTreeMap<String, _>>()
-            .into()
+        Self::Map(
+            value
+                .into_iter()
+                .map(|(key, value)| (key, Self::from(value)))
+                .collect(),
+        )
     }
 }
 
@@ -187,7 +189,7 @@ where
     T: std::cmp::Ord,
 {
     default fn from(value: BTreeSet<T>) -> Self {
-        <BTreeSet<T> as Into<VariableContents>>::into(value.into_iter().collect::<BTreeSet<_>>())
+        Self::Set(value.into_iter().map(Self::from).collect())
     }
 }
 
@@ -347,39 +349,20 @@ mod test {
 
     #[test]
     fn nested_stuff() {
-        let a = String::from("data");
-        let b = String::from("q");
-        let c = vec![a, b];
+        let values = BTreeSet::from([vec![String::from("data"), String::from("q")]]);
+        let expected = BTreeMap::from([(String::from("test"), values)]);
+        let unordered = expected.clone().into_iter().collect::<HashMap<_, _>>();
 
-        //let mut m: HashMap<String, Vec<String>> = HashMap::new();
-        //m.insert(String::from("test"), c);
+        for contents in [
+            VariableContents::from(expected.clone()),
+            VariableContents::from(unordered),
+        ] {
+            let map: &BTreeMap<String, VariableContents> = (&contents).try_into().unwrap();
+            assert!(matches!(map.get("test"), Some(VariableContents::Set(_))));
 
-        let mut p: BTreeMap<String, BTreeSet<Vec<String>>> = BTreeMap::new();
-        let mut set = BTreeSet::new();
-        set.insert(c);
-        p.insert(String::from("test2"), set);
-
-        //let mut s: BTreeSet<_> = BTreeSet::new();
-        //s.insert(p);
-
-        let v: VariableContents = p.into();
-
-        let q: BTreeMap<String, BTreeSet<Vec<String>>> = v.try_into().unwrap();
-
-        let v: VariableContents = q.into();
-
-        let _q: &BTreeMap<String, VariableContents> = (&v).try_into().unwrap();
-
-        // for val in q.iter() {
-        //     let p: &BTreeSet<VariableContents> = val.1.try_into().unwrap();
-        //
-        //     println!("{:#?}", p);
-        // }
-
-        //panic!("{:#?}", q);
-
-        //let qq = q.unwrap();
-        //panic!("{:#?}", qq);
+            let restored: BTreeMap<String, BTreeSet<Vec<String>>> = contents.try_into().unwrap();
+            assert_eq!(restored, expected);
+        }
     }
 
     #[test]
