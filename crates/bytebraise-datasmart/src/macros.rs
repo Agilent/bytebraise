@@ -15,7 +15,7 @@ default_args! {
 }
 
 default_args! {
-    export pub fn crate::macros::set_var_ex<S, V>(d: &mut DataSmart, var: S, value: V, parsing: bool = false, operator: NormalOperator = NormalOperator::Assign) -> Option<NodeIndex<DefaultIx>>
+    export pub fn crate::macros::set_var_ex<S, V>(d: &mut DataSmart, var: S, value: V, parsing: bool = false, operator: NormalOperator = NormalOperator::Assign) -> DataSmartResult<Option<NodeIndex<DefaultIx>>>
     where
         S: Into<String> + Debug,
         V: Into<String> + Debug
@@ -25,7 +25,7 @@ default_args! {
 }
 
 default_args! {
-    export pub fn crate::macros::set_var<S, V>(d: &mut DataSmart, var: S, value: V, parsing: bool = false) -> Option<NodeIndex<DefaultIx>>
+    export pub fn crate::macros::set_var<S, V>(d: &mut DataSmart, var: S, value: V, parsing: bool = false) -> DataSmartResult<Option<NodeIndex<DefaultIx>>>
     where
         S: Into<String> + Debug,
         V: Into<String> + Debug

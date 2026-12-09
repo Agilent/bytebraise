@@ -97,9 +97,9 @@ TEST:b = "second"
         );
 
         assert_eq!(get_var!(&d, "TEST").unwrap().as_deref(), Some("base"));
-        d.set_var("OVERRIDES", "a", true);
+        d.set_var("OVERRIDES", "a", true).unwrap();
         assert_eq!(get_var!(&d, "TEST").unwrap().as_deref(), Some("first"));
-        d.set_var("OVERRIDES", "b", true);
+        d.set_var("OVERRIDES", "b", true).unwrap();
         assert_eq!(get_var!(&d, "TEST").unwrap().as_deref(), Some("second"));
         d.del_var("OVERRIDES").unwrap();
         assert_eq!(get_var!(&d, "TEST").unwrap().as_deref(), Some("base"));
@@ -118,7 +118,7 @@ OVERRIDES = "${MACHINE}"
         );
 
         assert_eq!(get_var!(&d, "TEST").unwrap().as_deref(), Some("first"));
-        d.set_var("MACHINE", "b", true);
+        d.set_var("MACHINE", "b", true).unwrap();
         assert_eq!(get_var!(&d, "TEST").unwrap().as_deref(), Some("second"));
         d.rename_var("MACHINE", "SAVED_MACHINE").unwrap();
         assert_eq!(get_var!(&d, "TEST").unwrap().as_deref(), Some("base"));

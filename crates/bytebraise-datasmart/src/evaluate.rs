@@ -69,7 +69,7 @@ fn evaluate_assignment_expression(
 
     match expr.op().syntax().kind() {
         SyntaxKind::Equals => {
-            set_var!(data, key, assigned_value, parsing = true);
+            set_var!(data, key, assigned_value, parsing = true)?;
         }
         SyntaxKind::WeakEquals => {
             set_var_ex!(
@@ -78,7 +78,7 @@ fn evaluate_assignment_expression(
                 assigned_value,
                 operator = NormalOperator::WeakDefault,
                 parsing = true
-            );
+            )?;
         }
         SyntaxKind::DefaultEquals => {
             set_var_ex!(
@@ -87,7 +87,7 @@ fn evaluate_assignment_expression(
                 assigned_value,
                 operator = NormalOperator::Default,
                 parsing = true
-            );
+            )?;
         }
         SyntaxKind::EqualsDot => {
             set_var_ex!(
@@ -96,7 +96,7 @@ fn evaluate_assignment_expression(
                 assigned_value,
                 operator = NormalOperator::EqualDot,
                 parsing = true
-            );
+            )?;
         }
         SyntaxKind::DotEquals => {
             set_var_ex!(
@@ -105,7 +105,7 @@ fn evaluate_assignment_expression(
                 assigned_value,
                 operator = NormalOperator::DotEqual,
                 parsing = true
-            );
+            )?;
         }
         SyntaxKind::PlusEquals => {
             set_var_ex!(
@@ -114,7 +114,7 @@ fn evaluate_assignment_expression(
                 assigned_value,
                 operator = NormalOperator::PlusEqual,
                 parsing = true
-            );
+            )?;
         }
         SyntaxKind::EqualsPlus => {
             set_var_ex!(
@@ -123,7 +123,7 @@ fn evaluate_assignment_expression(
                 assigned_value,
                 operator = NormalOperator::EqualPlus,
                 parsing = true
-            );
+            )?;
         }
         SyntaxKind::ColonEquals => {
             unimplemented!("TODO :=");

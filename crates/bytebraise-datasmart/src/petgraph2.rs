@@ -10,7 +10,6 @@ Implemented:
 
 Major todos:
     - Caching
-    - Runtime setVar semantics when parsing=false
     - Non-string data - this should print 3:
         python() {
             d.setVar("TEST2", 1)
@@ -23,7 +22,7 @@ Major todos:
 
 use crate::errors::{DataSmartError, DataSmartResult};
 use crate::keys_iter::KeysIter;
-use crate::macros::{get_var, set_var_ex};
+use crate::macros::get_var;
 use crate::nodes::{ResolvedOperation, Variable};
 use crate::variable_operation::{NormalOperator, Operator, OverrideOperator};
 use crate::variable_parser::VariableExpressionKind::{Assignment, OverrideOperation};
@@ -248,14 +247,21 @@ impl DataSmart {
         value: S,
         parsing: bool,
         normal_operator: NormalOperator,
-    ) -> Option<NodeIndex<DefaultIx>> {
+    ) -> DataSmartResult<Option<NodeIndex<DefaultIx>>> {
         let var = var.into();
 
-        let stmt_node = parse_statement(&var, normal_operator, value.into())?;
+        let Some(stmt_node) = parse_statement(&var, normal_operator, value.into()) else {
+            return Ok(None);
+        };
+        let runtime_assignment =
+            !parsing && stmt_node.resolved_operator() == Operator::Normal(NormalOperator::Assign);
+        if runtime_assignment {
+            self.clear_runtime_overrides(&var)?;
+        }
+
         *self.active_overrides.get_mut() = None;
         self.register_overrides(&stmt_node.lhs.assignment_key());
         let base = stmt_node.lhs.var_base.clone();
-        let lhs_cloned = stmt_node.lhs.clone();
 
         // Lookup variable base (stem) and create if it doesn't exist
         let var_entry = self
@@ -263,24 +269,44 @@ impl DataSmart {
             .entry(base.to_string())
             .or_insert_with(|| self.ds.add_node(Variable::new(base)));
 
-        if normal_operator == NormalOperator::Assign {
-            self.ds
-                .node_weight_mut(*var_entry)
-                .unwrap()
-                .statements
-                .retain(|stmt| {
-                    stmt.resolved_operator() != Operator::Normal(NormalOperator::Assign)
-                        || lhs_cloned != stmt.lhs
-                });
+        let statements = &mut self.ds[*var_entry].statements;
+        if runtime_assignment {
+            statements.retain(|stmt| {
+                stmt.lhs.override_scope() != stmt_node.lhs.override_scope()
+                    || stmt.resolved_operator() == Operator::Normal(NormalOperator::WeakDefault)
+            });
+        } else if normal_operator == NormalOperator::Assign {
+            statements.retain(|stmt| {
+                stmt.resolved_operator() != Operator::Normal(NormalOperator::Assign)
+                    || stmt_node.lhs != stmt.lhs
+            });
         }
 
-        self.ds
-            .node_weight_mut(*var_entry)
-            .unwrap()
-            .statements
-            .push(stmt_node);
+        statements.push(stmt_node);
 
-        Some(*var_entry)
+        Ok(Some(*var_entry))
+    }
+
+    fn clear_runtime_overrides(&mut self, key: &str) -> DataSmartResult<()> {
+        let Some(registrations) = self.override_registrations.get(key) else {
+            return Ok(());
+        };
+
+        self.compute_overrides()?;
+        let active = self.active_overrides.get_mut().as_ref();
+        let variants = registrations
+            .iter()
+            .filter(|entry| {
+                active.is_some_and(|active| entry.selector.iter().all(|part| active.contains(part)))
+            })
+            .map(|entry| entry.key.clone())
+            .collect_vec();
+
+        for variant in variants {
+            self.del_var(variant)?;
+        }
+        self.override_registrations.remove(key);
+        Ok(())
     }
 
     #[tracing::instrument(skip(self), ret)]
@@ -289,7 +315,7 @@ impl DataSmart {
         var: T,
         value: S,
         parsing: bool,
-    ) -> Option<NodeIndex<DefaultIx>> {
+    ) -> DataSmartResult<Option<NodeIndex<DefaultIx>>> {
         self.set_var_ex(var, value, parsing, NormalOperator::Assign)
     }
 

@@ -29,6 +29,33 @@ C = "see ya"
 }
 
 #[test]
+fn runtime_assignment_clears_deferred_operations_and_active_variants() {
+    let mut d = eval(
+        r#"
+TEST = "base"
+TEST:a = "active"
+TEST:b = "inactive"
+TEST:append = " tail"
+TEST:prepend = "head "
+TEST:remove = "runtime"
+OVERRIDES = "a"
+        "#,
+    );
+
+    assert_eq!(
+        get_var!(&d, "TEST").unwrap().as_deref(),
+        Some("head active tail")
+    );
+    d.set_var("TEST", "runtime", false).unwrap();
+    assert_eq!(get_var!(&d, "TEST").unwrap().as_deref(), Some("runtime"));
+    assert_eq!(get_var!(&d, "TEST:a").unwrap(), None);
+    assert_eq!(get_var!(&d, "TEST:b").unwrap().as_deref(), Some("inactive"));
+
+    d.set_var("OVERRIDES", "b", false).unwrap();
+    assert_eq!(get_var!(&d, "TEST").unwrap().as_deref(), Some("runtime"));
+}
+
+#[test]
 fn recursive_reads_return_errors_and_leave_expansion_state_reusable() {
     let d = eval(
         r#"
