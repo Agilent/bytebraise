@@ -340,7 +340,7 @@ impl DataSmart {
         let statements = &mut self.ds[var_index].statements;
         if runtime_assignment {
             statements.retain(|stmt| {
-                stmt.lhs.override_scope() != stmt_node.lhs.override_scope()
+                stmt.lhs.scope != stmt_node.lhs.scope
                     || stmt.resolved_operator() == Operator::Normal(NormalOperator::WeakDefault)
             });
         } else if normal_operator == NormalOperator::Assign {
@@ -521,7 +521,7 @@ impl DataSmart {
 
         self.ds[var_index]
             .statements
-            .retain(|stmt| stmt.lhs.override_scope() != parsed.override_scope());
+            .retain(|stmt| stmt.lhs.scope != parsed.scope);
 
         Ok(())
     }
@@ -605,18 +605,16 @@ impl DataSmart {
         let old_statements = &mut self.ds[old_var_index].statements;
         let mut moved_assignment = false;
         let statements_to_move: Vec<_> = old_statements
-            .extract_if(.., |stmt| {
-                stmt.lhs.override_scope() == old_parsed.override_scope()
-            })
+            .extract_if(.., |stmt| stmt.lhs.scope == old_parsed.scope)
             .map(|mut stmt| {
-                match &mut stmt.lhs.kind {
-                    Assignment { .. } => {
+                match stmt.lhs.kind {
+                    Assignment => {
                         stmt.lhs = new_parsed.clone();
                         moved_assignment = true;
                     }
-                    OverrideOperation { scope, .. } => {
+                    OverrideOperation { .. } => {
                         stmt.lhs.var_base.clone_from(new_base);
-                        *scope = new_parsed.override_scope().to_vec();
+                        stmt.lhs.scope.clone_from(&new_parsed.scope);
                     }
                 }
                 stmt
@@ -638,9 +636,9 @@ impl DataSmart {
             }
         };
         let destination = self.ds.node_weight_mut(new_var_index).unwrap();
-        if moved_assignment && let Assignment { scope } = &new_parsed.kind {
+        if moved_assignment && matches!(new_parsed.kind, Assignment) {
             destination.statements.retain(|stmt| {
-                !matches!(&stmt.lhs.kind, Assignment { scope: existing } if existing == scope)
+                !matches!(stmt.lhs.kind, Assignment) || stmt.lhs.scope != new_parsed.scope
             });
         }
         destination.statements.extend(statements_to_move);
@@ -807,12 +805,11 @@ impl DataSmart {
             return Ok(None);
         }
 
-        let var_suffix = parsed.override_scope();
         let statements = variable.map_or(&[][..], |variable| variable.statements.as_slice());
         let uses_overrides = !parsing
             && (registrations.is_some_and(|entries| !entries.is_empty())
                 || statements.iter().any(|statement| {
-                    statement.lhs.override_scope() == var_suffix
+                    statement.lhs.scope == parsed.scope
                         && matches!(&statement.lhs.kind, OverrideOperation { filter, .. } if !filter.is_empty())
                 }));
 
@@ -840,9 +837,9 @@ impl DataSmart {
 
         let mut operations: Vec<_> = statements
             .iter()
-            .filter(|statement| statement.lhs.override_scope() == var_suffix)
+            .filter(|statement| statement.lhs.scope == parsed.scope)
             .filter(|statement| match &statement.lhs.kind {
-                Assignment { .. } => override_value.is_none(),
+                Assignment => override_value.is_none(),
                 OverrideOperation { filter, .. } => !parsing && filter.is_subset(override_state),
             })
             .collect();

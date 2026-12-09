@@ -28,7 +28,7 @@ impl StatementNode2 {
     pub(crate) fn resolved_operator(&self) -> Operator {
         match &self.lhs.kind {
             OverrideOperation { operator, .. } => (*operator).into(),
-            Assignment { .. } => self.operator.into(),
+            Assignment => self.operator.into(),
         }
     }
 }
@@ -36,22 +36,34 @@ impl StatementNode2 {
 #[derive(Eq, PartialEq, Debug, Clone)]
 pub(crate) struct VariableExpression {
     pub(crate) var_base: String,
+    /// Override components that qualify the owning variable.
+    pub(crate) scope: Vec<String>,
     pub(crate) kind: VariableExpressionKind,
 }
 
 impl VariableExpression {
     pub(crate) fn assignment_key(&self) -> String {
-        std::iter::once(&self.var_base)
-            .chain(self.override_scope())
-            .join(":")
+        std::iter::once(&self.var_base).chain(&self.scope).join(":")
     }
 
     pub(crate) fn override_string(&self) -> String {
-        self.kind.override_string()
-    }
+        match &self.kind {
+            OverrideOperation { operator, filter } => {
+                let operator = match operator {
+                    OverrideOperator::Append => "append",
+                    OverrideOperator::Prepend => "prepend",
+                    OverrideOperator::Remove => "remove",
+                };
 
-    pub(crate) fn override_scope(&self) -> &[String] {
-        self.kind.override_scope()
+                self.scope
+                    .iter()
+                    .map(String::as_str)
+                    .chain(std::iter::once(operator))
+                    .chain(filter.iter().map(String::as_str))
+                    .join(":")
+            }
+            Assignment => self.scope.join(":"),
+        }
     }
 }
 
@@ -59,7 +71,6 @@ impl VariableExpression {
 pub(crate) enum VariableExpressionKind {
     /// e.g. B:scope:append:filter = "V"
     OverrideOperation {
-        scope: Vec<String>,
         /// The override operator embedded in the variable expression - different from the
         /// operator of the parent statement, which is =, +=, =+, etc.
         operator: OverrideOperator,
@@ -69,41 +80,7 @@ pub(crate) enum VariableExpressionKind {
     },
     /// e.g. B = "V"
     ///      B:scope = "V"
-    // TODO: rename to normal override or something? It is also an override
-    Assignment {
-        // Each override begins with an ASCII lowercase letter or digit.
-        scope: Vec<String>,
-    },
-}
-
-impl VariableExpressionKind {
-    pub(crate) fn override_scope(&self) -> &[String] {
-        match self {
-            OverrideOperation { scope, .. } => scope.as_slice(),
-            Assignment { scope } => scope.as_slice(),
-        }
-    }
-
-    pub(crate) fn override_string(&self) -> String {
-        match self {
-            OverrideOperation {
-                scope,
-                operator,
-                filter,
-            } => {
-                let mut parts: Vec<String> = vec![];
-                parts.extend(scope.iter().cloned());
-                match operator {
-                    OverrideOperator::Append => parts.push("append".to_string()),
-                    OverrideOperator::Prepend => parts.push("prepend".to_string()),
-                    OverrideOperator::Remove => parts.push("remove".to_string()),
-                }
-                parts.extend(filter.iter().cloned());
-                parts.iter().join(":")
-            }
-            Assignment { scope } => scope.join(":"),
-        }
-    }
+    Assignment,
 }
 
 pub(crate) fn parse_variable<V: AsRef<str>>(var: V) -> VariableExpression {
@@ -139,16 +116,16 @@ pub(crate) fn parse_variable<V: AsRef<str>>(var: V) -> VariableExpression {
             .map(String::from)
             .collect();
 
-        OverrideOperation {
-            scope,
-            operator,
-            filter,
-        }
+        OverrideOperation { operator, filter }
     } else {
-        Assignment { scope }
+        Assignment
     };
 
-    VariableExpression { var_base, kind }
+    VariableExpression {
+        var_base,
+        scope,
+        kind,
+    }
 }
 
 pub(crate) fn parse_statement<V: AsRef<str>>(
@@ -216,15 +193,15 @@ mod test {
         ($var:expr) => {
             VariableExpression {
                 var_base: String::from($var),
-                kind: VariableExpressionKind::Assignment { scope: vec![] },
+                scope: vec![],
+                kind: VariableExpressionKind::Assignment,
             }
         };
         ($var:expr, scope=$scope:expr) => {
             VariableExpression {
                 var_base: String::from($var),
-                kind: VariableExpressionKind::Assignment {
-                    scope: split_filter_empty($scope, ":").map(String::from).collect(),
-                },
+                scope: split_filter_empty($scope, ":").map(String::from).collect(),
+                kind: VariableExpressionKind::Assignment,
             }
         };
         // Override operation
@@ -240,10 +217,10 @@ mod test {
         ($var:expr, scope=$scope:expr, $op:tt, filter=$filter:expr) => {
             VariableExpression {
                 var_base: String::from($var),
+                scope: split_filter_empty($scope, ":").map(String::from).collect(),
                 kind: VariableExpressionKind::OverrideOperation {
                     operator: v_operator!($op),
                     filter: split_filter_empty($filter, ":").map(String::from).collect(),
-                    scope: split_filter_empty($scope, ":").map(String::from).collect(),
                 },
             }
         };
