@@ -166,28 +166,28 @@ pub fn make_fixed_str_token(kind: TokenKind) -> Token {
 
 #[macro_export]
 macro_rules! T {
-    ['('] => { $crate::lexer::token::make_fixed_str_token($crate::lexer::token::TokenKind::OpenParenthesis) } ;
-    [')'] => { $crate::lexer::token::make_fixed_str_token($crate::lexer::token::TokenKind::CloseParenthesis) } ;
-    [=] => { $crate::lexer::token::make_fixed_str_token($crate::lexer::token::TokenKind::Equals) } ;
-    [+=] => { $crate::lexer::token::make_fixed_str_token(crate::lexer::token::TokenKind::PlusEquals) } ;
-    [=+] => { crate::lexer::token::make_fixed_str_token(crate::lexer::token::TokenKind::EqualsPlus) } ;
-    [.=] => { crate::lexer::token::make_fixed_str_token(crate::lexer::token::TokenKind::DotEquals) } ;
-    [=.] => { crate::lexer::token::make_fixed_str_token(crate::lexer::token::TokenKind::EqualsDot) } ;
-    [:=] => { crate::lexer::token::make_fixed_str_token(crate::lexer::token::TokenKind::ColonEquals) } ;
-    [?=] => { crate::lexer::token::make_fixed_str_token(crate::lexer::token::TokenKind::DefaultEquals) } ;
-    [??=] => { crate::lexer::token::make_fixed_str_token(crate::lexer::token::TokenKind::WeakEquals) } ;
-    [def] => { crate::lexer::token::make_fixed_str_token(crate::lexer::token::TokenKind::PythonDefKeyword) } ;
-    [:] => { crate::lexer::token::make_fixed_str_token(crate::lexer::token::TokenKind::Colon) } ;
-    [addhandler] => { crate::lexer::token::make_fixed_str_token(crate::lexer::token::TokenKind::AddHandler) } ;
-    [addtask] => { crate::lexer::token::make_fixed_str_token(crate::lexer::token::TokenKind::AddTask) } ;
-    [deltask] => { crate::lexer::token::make_fixed_str_token(crate::lexer::token::TokenKind::DelTask) } ;
-    [inherit] => { crate::lexer::token::make_fixed_str_token(crate::lexer::token::TokenKind::Inherit) } ;
-    [include] => { crate::lexer::token::make_fixed_str_token(crate::lexer::token::TokenKind::Include) } ;
-    [require] => { crate::lexer::token::make_fixed_str_token(crate::lexer::token::TokenKind::Require) } ;
-    [export] => { crate::lexer::token::make_fixed_str_token(crate::lexer::token::TokenKind::Export) } ;
-    [unset] => { crate::lexer::token::make_fixed_str_token(crate::lexer::token::TokenKind::Unset) } ;
-    [after] => { crate::lexer::token::make_fixed_str_token(crate::lexer::token::TokenKind::After) } ;
-    [before] => { crate::lexer::token::make_fixed_str_token(crate::lexer::token::TokenKind::Before) } ;
+    ['('] => { $crate::token::make_fixed_str_token($crate::token::TokenKind::OpenParenthesis) } ;
+    [')'] => { $crate::token::make_fixed_str_token($crate::token::TokenKind::CloseParenthesis) } ;
+    [=] => { $crate::token::make_fixed_str_token($crate::token::TokenKind::Equals) } ;
+    [+=] => { $crate::token::make_fixed_str_token($crate::token::TokenKind::PlusEquals) } ;
+    [=+] => { $crate::token::make_fixed_str_token($crate::token::TokenKind::EqualsPlus) } ;
+    [.=] => { $crate::token::make_fixed_str_token($crate::token::TokenKind::DotEquals) } ;
+    [=.] => { $crate::token::make_fixed_str_token($crate::token::TokenKind::EqualsDot) } ;
+    [:=] => { $crate::token::make_fixed_str_token($crate::token::TokenKind::ColonEquals) } ;
+    [?=] => { $crate::token::make_fixed_str_token($crate::token::TokenKind::DefaultEquals) } ;
+    [??=] => { $crate::token::make_fixed_str_token($crate::token::TokenKind::WeakEquals) } ;
+    [def] => { $crate::token::make_fixed_str_token($crate::token::TokenKind::PythonDefKeyword) } ;
+    [:] => { $crate::token::make_fixed_str_token($crate::token::TokenKind::Colon) } ;
+    [addhandler] => { $crate::token::make_fixed_str_token($crate::token::TokenKind::AddHandler) } ;
+    [addtask] => { $crate::token::make_fixed_str_token($crate::token::TokenKind::AddTask) } ;
+    [deltask] => { $crate::token::make_fixed_str_token($crate::token::TokenKind::DelTask) } ;
+    [inherit] => { $crate::token::make_fixed_str_token($crate::token::TokenKind::Inherit) } ;
+    [include] => { $crate::token::make_fixed_str_token($crate::token::TokenKind::Include) } ;
+    [require] => { $crate::token::make_fixed_str_token($crate::token::TokenKind::Require) } ;
+    [export] => { $crate::token::make_fixed_str_token($crate::token::TokenKind::Export) } ;
+    [unset] => { $crate::token::make_fixed_str_token($crate::token::TokenKind::Unset) } ;
+    [after] => { $crate::token::make_fixed_str_token($crate::token::TokenKind::After) } ;
+    [before] => { $crate::token::make_fixed_str_token($crate::token::TokenKind::Before) } ;
 
 }
 
