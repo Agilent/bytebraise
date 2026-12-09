@@ -366,6 +366,7 @@ impl DataSmart {
         expand: bool,
         no_weak_default: bool,
     ) -> DataSmartResult<Option<String>> {
+        // TODO: For BitBake API compatibility, delegate `_content` reads to `get_var`.
         let Some(flag) = self.varflags.get(var).and_then(|flags| flags.get(flag)) else {
             return Ok(None);
         };
