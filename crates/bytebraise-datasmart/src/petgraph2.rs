@@ -211,14 +211,13 @@ impl DataSmart {
         f.write_all(output.as_bytes()).unwrap();
     }
 
-    fn apply_removes(&self, input: &str, removes: &HashSet<String>) -> String {
+    fn apply_removes(&self, input: &str, removes: &HashSet<String>) -> DataSmartResult<String> {
         // TODO only only content flag and if not parsing
         let mut expanded_removes = HashMap::new();
         for r in removes.iter() {
             expanded_removes.insert(
                 r.clone(),
-                self.expand(r)
-                    .unwrap()
+                self.expand(r)?
                     .split_whitespace()
                     .map(|v| v.to_string())
                     .collect::<Vec<_>>(),
@@ -239,7 +238,7 @@ impl DataSmart {
             }
             val += v;
         }
-        val
+        Ok(val)
     }
 
     #[tracing::instrument(skip(self), ret)]
@@ -349,7 +348,7 @@ impl DataSmart {
                         set.visited.remove(referenced_var);
                     }
 
-                    Ok(get_var!(self, referenced_var).unwrap_or(match_str.to_string()))
+                    Ok(get_var!(self, referenced_var)?.unwrap_or_else(|| match_str.to_owned()))
                 },
             )?;
 
@@ -510,7 +509,7 @@ impl DataSmart {
     #[tracing::instrument(skip_all)]
     pub fn expand_keys(&mut self) -> DataSmartResult<Vec<String>> {
         let mut todolist = BTreeMap::new();
-        for key in self.get_all_keys() {
+        for key in self.get_all_keys()? {
             if !key.contains("${") {
                 continue;
             }
@@ -543,31 +542,29 @@ impl DataSmart {
     }
 
     fn compute_overrides(&self) -> DataSmartResult<()> {
-        if let Ok(_guard) = RefCell::try_borrow_mut(&self.inside_compute_overrides) {
-            if RefCell::borrow(&self.active_overrides).is_some() {
-                return Ok(());
-            }
-
-            for _ in 0..5 {
-                //eprintln!("{}+ override iteration {}", " ".repeat(level), i);
-                let s = split_filter_empty(&get_var!(self, "OVERRIDES").unwrap_or_default(), ":")
-                    .map(String::from)
-                    .collect::<IndexSet<String>>();
-
-                //eprintln!("{} set overides = {:?}", " ".repeat(level), s);
-                *RefCell::borrow_mut(&self.active_overrides) = Some(s);
-
-                let s2 = split_filter_empty(&get_var!(self, "OVERRIDES").unwrap_or_default(), ":")
-                    .map(String::from)
-                    .collect::<IndexSet<String>>();
-
-                if *RefCell::borrow(&self.active_overrides) == Some(s2.clone()) {
-                    return Ok(());
-                }
-
-                *RefCell::borrow_mut(&self.active_overrides) = Some(s2);
-            }
+        let Ok(_computing) = self.inside_compute_overrides.try_borrow_mut() else {
+            return Ok(());
+        };
+        if self.active_overrides.borrow().is_some() {
+            return Ok(());
         }
+
+        // A failed expansion must not leave a provisional override set cached.
+        let pending = guard(&self.active_overrides, |active| {
+            active.borrow_mut().take();
+        });
+        for _ in 0..10 {
+            let overrides = get_var!(self, "OVERRIDES")?.unwrap_or_default();
+            let next = split_filter_empty(&overrides, ":")
+                .map(String::from)
+                .collect();
+            let mut active = self.active_overrides.borrow_mut();
+            if active.as_ref() == Some(&next) {
+                break;
+            }
+            *active = Some(next);
+        }
+        ScopeGuard::into_inner(pending);
 
         Ok(())
     }
@@ -579,36 +576,37 @@ impl DataSmart {
         parsing: bool,
         expand: bool,
         no_weak_default: bool,
-    ) -> Option<String> {
+    ) -> DataSmartResult<Option<String>> {
         let var = var.as_ref();
         let parsed = parse_variable(var);
 
         // If an override-style operator is present, then it will never match so return None
         // TODO: what if someone adds one to OVERRIDES?
         if matches!(parsed.kind, OverrideOperation { .. }) {
-            return None;
+            return Ok(None);
         }
 
         let variable = self.vars.get(&parsed.var_base).map(|idx| &self.ds[*idx]);
         let registrations = self.override_registrations.get(var);
         if variable.is_none() && registrations.is_none() {
-            return None;
+            return Ok(None);
         }
 
         // TODO: only do this if needed, i.e. if any operations with overrides are present
-        self.compute_overrides().unwrap();
+        self.compute_overrides()?;
 
         let override_state = RefCell::borrow(&self.active_overrides);
         let empty_overrides = IndexSet::new();
         let override_state = override_state.as_ref().unwrap_or(&empty_overrides);
 
-        let override_value = registrations
-            .filter(|_| !parsing)
-            .and_then(|registrations| {
-                let target = select_override(registrations, override_state)?;
-                // The selected key may have active overrides of its own.
-                self.get_var(target, false, false, no_weak_default)
-            });
+        let override_value = if let Some(registrations) = registrations.filter(|_| !parsing)
+            && let Some(target) = select_override(registrations, override_state)
+        {
+            // The selected key may have active overrides of its own.
+            self.get_var(target, false, false, no_weak_default)?
+        } else {
+            None
+        };
 
         let var_suffix = parsed.override_scope();
         let statements = variable.map_or(&[][..], |variable| variable.statements.as_slice());
@@ -652,7 +650,10 @@ impl DataSmart {
         let mut ret = if let Some(value) = override_value {
             RetValue::Eager(value)
         } else {
-            let start = operations.next()?.stmt;
+            let Some(start) = operations.next() else {
+                return Ok(None);
+            };
+            let start = start.stmt;
             match start.resolved_operator() {
                 Operator::Normal(NormalOperator::WeakDefault) => {
                     RetValue::WeakDefault(start.rhs.clone())
@@ -663,7 +664,7 @@ impl DataSmart {
                 Operator::Normal(NormalOperator::EqualPlus) => {
                     RetValue::Eager(format!("{} ", start.rhs))
                 }
-                Operator::Override(OverrideOperator::Remove) => return None,
+                Operator::Override(OverrideOperator::Remove) => return Ok(None),
                 _ => RetValue::Eager(start.rhs.clone()),
             }
         };
@@ -714,7 +715,7 @@ impl DataSmart {
                         // TODO: aggregate all removes and do it in one shot?
                         let mut removes: HashSet<String> = HashSet::new();
                         removes.insert(op.stmt.rhs.clone());
-                        let new_ret = self.apply_removes(ret.as_ref(), &removes);
+                        let new_ret = self.apply_removes(ret.as_ref(), &removes)?;
                         ret = RetValue::Eager(new_ret);
                     }
                     OverrideOperator::Append => {
@@ -728,14 +729,14 @@ impl DataSmart {
         }
 
         if expand {
-            return Some(self.expand(ret.as_ref()).unwrap());
+            return Ok(Some(self.expand(ret.as_ref())?));
         }
 
-        Some(ret.into())
+        Ok(Some(ret.into()))
     }
 
-    pub fn get_all_keys(&self) -> Vec<String> {
-        self.compute_overrides().unwrap();
+    pub fn get_all_keys(&self) -> DataSmartResult<Vec<String>> {
+        self.compute_overrides()?;
 
         let override_state = RefCell::borrow(&self.active_overrides);
         let mut keys: HashSet<_> = self
@@ -763,7 +764,7 @@ impl DataSmart {
             );
         }
 
-        keys.into_iter().sorted().collect_vec()
+        Ok(keys.into_iter().sorted().collect_vec())
     }
 
     pub fn keys(&self) -> KeysIter {

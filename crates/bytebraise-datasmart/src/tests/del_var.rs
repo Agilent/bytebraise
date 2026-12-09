@@ -15,7 +15,7 @@ TEST:a:b = "3"
 
         for (key, value) in values {
             assert_eq!(
-                get_var!(&d, key).as_deref(),
+                get_var!(&d, key).unwrap().as_deref(),
                 Some(value),
                 "before deleting {deleted}: {key}"
             );
@@ -25,7 +25,7 @@ TEST:a:b = "3"
         for (key, value) in values {
             let expected = (key != deleted).then_some(value);
             assert_eq!(
-                get_var!(&d, key).as_deref(),
+                get_var!(&d, key).unwrap().as_deref(),
                 expected,
                 "after deleting {deleted}: {key}"
             );
@@ -46,15 +46,18 @@ OVERRIDES = "b"
     );
 
     assert_eq!(
-        get_var!(&d, "TEST").as_deref(),
+        get_var!(&d, "TEST").unwrap().as_deref(),
         Some("variant variant-append base-append")
     );
     d.del_var("TEST:b").unwrap();
-    assert_eq!(get_var!(&d, "TEST:b"), None);
-    assert_eq!(get_var!(&d, "TEST").as_deref(), Some("base base-append"));
+    assert_eq!(get_var!(&d, "TEST:b").unwrap(), None);
+    assert_eq!(
+        get_var!(&d, "TEST").unwrap().as_deref(),
+        Some("base base-append")
+    );
 
     d.del_var("TEST").unwrap();
-    assert_eq!(get_var!(&d, "TEST"), None);
+    assert_eq!(get_var!(&d, "TEST").unwrap(), None);
 }
 
 #[test]
@@ -66,12 +69,12 @@ TEST:append = "2"
 "#,
     );
 
-    assert_eq!(get_var!(&d, "TEST").unwrap(), "12");
-    assert_eq!(get_var!(&d, "TEST:append"), None);
+    assert_eq!(get_var!(&d, "TEST").unwrap().unwrap(), "12");
+    assert_eq!(get_var!(&d, "TEST:append").unwrap(), None);
     // Should have no effect
     d.del_var("TEST:append").unwrap();
 
-    assert_eq!(get_var!(&d, "TEST").unwrap(), "12");
+    assert_eq!(get_var!(&d, "TEST").unwrap().unwrap(), "12");
 }
 
 #[test]
@@ -84,12 +87,12 @@ OVERRIDES = "a"
 "#,
     );
 
-    assert_eq!(get_var!(&d, "TEST").unwrap(), "2");
-    assert_eq!(get_var!(&d, "TEST:a").unwrap(), "2");
+    assert_eq!(get_var!(&d, "TEST").unwrap().unwrap(), "2");
+    assert_eq!(get_var!(&d, "TEST:a").unwrap().unwrap(), "2");
     // Should have no effect
     d.del_var("TEST:a:append").unwrap();
 
-    assert_eq!(get_var!(&d, "TEST").unwrap(), "2");
+    assert_eq!(get_var!(&d, "TEST").unwrap().unwrap(), "2");
 }
 
 #[test_log::test]
@@ -103,6 +106,6 @@ TEST:${T} = "2"
 
     d.del_var("TEST").unwrap();
 
-    assert_eq!(get_var!(&d, "TEST"), None);
-    assert_eq!(get_var!(&d, "TEST:${T}").unwrap(), "2");
+    assert_eq!(get_var!(&d, "TEST").unwrap(), None);
+    assert_eq!(get_var!(&d, "TEST:${T}").unwrap().unwrap(), "2");
 }

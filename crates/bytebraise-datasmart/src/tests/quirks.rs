@@ -15,8 +15,8 @@ OVERRIDES = "some_val:class-target"
 "#,
     );
 
-    assert_eq!(get_var!(&d, "TEST"), Some("underscore".into()));
-    assert_eq!(get_var!(&d, "TEST2"), Some("hyphen".into()));
+    assert_eq!(get_var!(&d, "TEST").unwrap(), Some("underscore".into()));
+    assert_eq!(get_var!(&d, "TEST2").unwrap(), Some("hyphen".into()));
 }
 
 #[test]
@@ -36,8 +36,8 @@ OVERRIDES = "gizmo-x86_64:pn-gizmo-x86_64:pn-gizmo-qemux86"
 
     d.expand_keys().unwrap();
 
-    assert_eq!(get_var!(&d, "VERSION"), Some("2".into()));
-    assert_eq!(get_var!(&d, "TEST"), Some("base appended".into()));
+    assert_eq!(get_var!(&d, "VERSION").unwrap(), Some("2".into()));
+    assert_eq!(get_var!(&d, "TEST").unwrap(), Some("base appended".into()));
 }
 
 #[test]
@@ -53,7 +53,7 @@ B:append:A = "Q"
 "#,
     );
 
-    let keys = d.get_all_keys();
+    let keys = d.get_all_keys().unwrap();
     assert_eq!(keys, vec!["B:append:A"]);
 
     // This also means you can't have variable refs, unless the variables are lowercase
@@ -64,7 +64,7 @@ C:append:${a} = "T"
 "#,
     );
 
-    let keys = d.get_all_keys();
+    let keys = d.get_all_keys().unwrap();
     assert_eq!(keys, vec!["B:append:${A}", "C"]);
 }
 
@@ -81,7 +81,7 @@ B:a:${Q}:append:${P}:b:t = "Q"
 "#,
     );
 
-    let keys = d.get_all_keys();
+    let keys = d.get_all_keys().unwrap();
     assert_eq!(
         keys,
         vec!["B", "B:a:${Q}:append:${P}", "B:a:${Q}:append:${P}:b:t"]

@@ -14,7 +14,7 @@ B = "T"
 
     d.expand_keys().unwrap();
 
-    assert_eq!(get_var!(&d, "TEST").unwrap(), " b c");
+    assert_eq!(get_var!(&d, "TEST").unwrap().unwrap(), " b c");
 }
 
 #[test]
@@ -28,10 +28,10 @@ B = "T"
         "#,
     );
 
-    assert_eq!(d.get_all_keys(), vec!["B", "TES${B}", "TEST"]);
+    assert_eq!(d.get_all_keys().unwrap(), vec!["B", "TES${B}", "TEST"]);
 
     assert_eq!(d.expand_keys().unwrap(), vec!["TES${B}"]);
-    assert_eq!(get_var!(&d, "TEST").unwrap(), "abc");
+    assert_eq!(get_var!(&d, "TEST").unwrap().unwrap(), "abc");
 }
 
 #[test]
@@ -47,7 +47,7 @@ B = "T:a"
 
     d.expand_keys().unwrap();
 
-    assert_eq!(get_var!(&d, "TEST").unwrap(), "ac");
+    assert_eq!(get_var!(&d, "TEST").unwrap().unwrap(), "ac");
 }
 
 #[test]
@@ -69,7 +69,7 @@ T = "T"
     );
     d.expand_keys().unwrap();
 
-    assert_eq!(get_var!(&d, "TEST").unwrap(), "basedebc");
+    assert_eq!(get_var!(&d, "TEST").unwrap().unwrap(), "basedebc");
 }
 
 #[test]
@@ -89,8 +89,8 @@ TES${P} = "Q"
         d.expand_keys().unwrap(),
         vec!["TES${P}", "TES${Q}", "TES${Q}:append:${Q}"]
     );
-    assert_eq!(get_var!(&d, "TEST").as_deref(), Some("baseQab"));
-    assert_eq!(get_var!(&d, "TEST:append:T").as_deref(), Some("b"));
+    assert_eq!(get_var!(&d, "TEST").unwrap().as_deref(), Some("baseQab"));
+    assert_eq!(get_var!(&d, "TEST:append:T").unwrap().as_deref(), Some("b"));
 }
 
 #[test_log::test]
@@ -109,11 +109,11 @@ fn expands_distinct_unresolved_components_in_scoped_keys() {
         vec!["TEST:a:${C}:b", "TEST:a:${C}b:c"]
     );
 
-    assert_eq!(get_var!(&d, "TEST:a").unwrap(), "3");
-    assert!(get_var!(&d, "TEST:a:${C}b:c").is_none());
-    assert!(get_var!(&d, "TEST:a:${C}:b").is_none());
-    assert!(get_var!(&d, "TEST").is_none());
+    assert_eq!(get_var!(&d, "TEST:a").unwrap().unwrap(), "3");
+    assert!(get_var!(&d, "TEST:a:${C}b:c").unwrap().is_none());
+    assert!(get_var!(&d, "TEST:a:${C}:b").unwrap().is_none());
+    assert!(get_var!(&d, "TEST").unwrap().is_none());
 
-    assert_eq!(get_var!(&d, "TEST:a:p:b").unwrap(), "2");
-    assert_eq!(get_var!(&d, "TEST:a:pb:c").unwrap(), "1");
+    assert_eq!(get_var!(&d, "TEST:a:p:b").unwrap().unwrap(), "2");
+    assert_eq!(get_var!(&d, "TEST:a:pb:c").unwrap().unwrap(), "1");
 }

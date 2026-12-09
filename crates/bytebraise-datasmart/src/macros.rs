@@ -1,3 +1,4 @@
+use crate::errors::DataSmartResult;
 use crate::petgraph2::DataSmart;
 use crate::variable_operation::NormalOperator;
 use default_args::default_args;
@@ -8,7 +9,7 @@ use std::fmt::Debug;
 extern crate self as _current_crate;
 
 default_args! {
-    export pub fn crate::macros::get_var<S: AsRef<str> + Debug>(d: &DataSmart, var: S, expand: bool = true, no_weak_default: bool = false, parsing: bool = false) -> Option<String> {
+    export pub fn crate::macros::get_var<S: AsRef<str> + Debug>(d: &DataSmart, var: S, expand: bool = true, no_weak_default: bool = false, parsing: bool = false) -> DataSmartResult<Option<String>> {
         d.get_var(var, parsing, expand, no_weak_default)
     }
 }

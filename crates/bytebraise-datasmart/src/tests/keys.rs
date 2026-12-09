@@ -9,7 +9,7 @@ TEST:${B} = "WAT"
 "#,
     );
 
-    let keys = d.get_all_keys();
+    let keys = d.get_all_keys().unwrap();
     assert_eq!(keys, vec!["TEST:${B}"]);
 }
 
@@ -42,7 +42,7 @@ B:c:${Q} = "test"
         ),
     ] {
         let d = eval(format!("{declarations}\n{overrides}"));
-        assert_eq!(d.get_all_keys(), expected, "{overrides}");
+        assert_eq!(d.get_all_keys().unwrap(), expected, "{overrides}");
     }
 }
 
@@ -56,7 +56,7 @@ OVERRIDES = "d"
 "#,
     );
 
-    let keys = d.get_all_keys();
+    let keys = d.get_all_keys().unwrap();
     assert_eq!(
         keys,
         vec!["B:c", "B:c:${Q}:p", "B:c:${Q}:p:d", "B:c:d", "OVERRIDES"]
@@ -73,7 +73,7 @@ B:append:q = "T"
 "#,
     );
 
-    let keys = d.get_all_keys();
+    let keys = d.get_all_keys().unwrap();
     assert_eq!(keys, vec!["B"]);
 }
 
@@ -87,7 +87,7 @@ B:a:b:append = "T"
 "#,
     );
 
-    let keys = d.get_all_keys();
+    let keys = d.get_all_keys().unwrap();
     assert_eq!(keys, vec!["B", "B:a", "B:a:b"]);
 }
 
@@ -100,7 +100,7 @@ B:a:${Q}:append = "Q"
 "#,
     );
 
-    let keys = d.get_all_keys();
+    let keys = d.get_all_keys().unwrap();
     assert_eq!(keys, vec!["B", "B:a:${Q}"]);
 }
 
@@ -116,7 +116,7 @@ OVERRIDES = "b"
 "#,
     );
 
-    let keys = d.get_all_keys();
+    let keys = d.get_all_keys().unwrap();
     assert_eq!(
         keys,
         vec![
@@ -138,7 +138,7 @@ OVERRIDES = "b:g"
 "#,
     );
 
-    let keys = d.get_all_keys();
+    let keys = d.get_all_keys().unwrap();
     assert_eq!(
         keys,
         vec![

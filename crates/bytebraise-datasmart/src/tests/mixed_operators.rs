@@ -10,8 +10,8 @@ TEST:remove ?= "test"
         "#,
     );
 
-    assert!(get_var!(&d, "TEST:remove").is_none());
-    assert_eq!(get_var!(&d, "TEST").unwrap(), "");
+    assert!(get_var!(&d, "TEST:remove").unwrap().is_none());
+    assert_eq!(get_var!(&d, "TEST").unwrap().unwrap(), "");
 }
 
 #[test]
@@ -25,7 +25,7 @@ TEST:remove ?= "three"
         "#,
     );
 
-    assert_eq!(get_var!(&d, "TEST").unwrap(), "  ");
+    assert_eq!(get_var!(&d, "TEST").unwrap().unwrap(), "  ");
 }
 
 #[test]
@@ -38,7 +38,7 @@ TEST:remove ?= "est"
         "#,
     );
 
-    assert_eq!(get_var!(&d, "TEST").unwrap(), "test");
+    assert_eq!(get_var!(&d, "TEST").unwrap().unwrap(), "test");
 }
 
 #[test]
@@ -50,7 +50,7 @@ TEST:remove ??= "test"
         "#,
     );
 
-    assert_eq!(get_var!(&d, "TEST").unwrap(), "test");
+    assert_eq!(get_var!(&d, "TEST").unwrap().unwrap(), "test");
 }
 
 #[test]
@@ -65,7 +65,7 @@ TEST:remove =. "three"
         "#,
     );
 
-    assert_eq!(get_var!(&d, "TEST").unwrap(), "test  ");
+    assert_eq!(get_var!(&d, "TEST").unwrap().unwrap(), "test  ");
 }
 
 #[test]
@@ -81,7 +81,7 @@ TEST:remove =+ "three"
         "#,
     );
 
-    assert_eq!(get_var!(&d, "TEST").unwrap(), "  ");
+    assert_eq!(get_var!(&d, "TEST").unwrap().unwrap(), "  ");
 }
 
 #[test]
@@ -94,7 +94,7 @@ TEST:prepend += "four"
         "#,
     );
 
-    assert_eq!(get_var!(&d, "TEST").unwrap(), " fourbase test");
+    assert_eq!(get_var!(&d, "TEST").unwrap().unwrap(), " fourbase test");
 }
 
 #[test]
@@ -107,5 +107,5 @@ TEST:prepend =+ "four"
         "#,
     );
 
-    assert_eq!(get_var!(&d, "TEST").unwrap(), "four basetest ");
+    assert_eq!(get_var!(&d, "TEST").unwrap().unwrap(), "four basetest ");
 }

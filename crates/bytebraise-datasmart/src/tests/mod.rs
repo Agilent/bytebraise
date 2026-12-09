@@ -24,13 +24,13 @@ A .= "5"
         "#,
         );
 
-        assert_eq!(get_var!(&d, "A").unwrap(), "1 4523");
+        assert_eq!(get_var!(&d, "A").unwrap().unwrap(), "1 4523");
     }
 
     #[test]
     fn none() {
         let d = DataSmart::new();
-        assert_eq!(get_var!(&d, "NOT_EXIST"), None);
+        assert_eq!(get_var!(&d, "NOT_EXIST").unwrap(), None);
     }
 
     #[test]
@@ -53,10 +53,14 @@ TEST:remove = "two"
                 expand = false,
                 no_weak_default = true,
                 parsing = true
-            ),
+            )
+            .unwrap(),
             Some("${FIRST} two".into())
         );
-        assert_eq!(get_var!(&d, "TEST"), Some("zero one  three".into()));
+        assert_eq!(
+            get_var!(&d, "TEST").unwrap(),
+            Some("zero one  three".into())
+        );
     }
 
     #[test]
@@ -75,7 +79,7 @@ TEST:more:specific = "3"
         ] {
             let d = eval(format!("{variants}\n{overrides}"));
             assert_eq!(
-                get_var!(&d, "TEST").as_deref(),
+                get_var!(&d, "TEST").unwrap().as_deref(),
                 Some(expected),
                 "{overrides}"
             );
@@ -92,13 +96,13 @@ TEST:b = "second"
             "#,
         );
 
-        assert_eq!(get_var!(&d, "TEST").as_deref(), Some("base"));
+        assert_eq!(get_var!(&d, "TEST").unwrap().as_deref(), Some("base"));
         d.set_var("OVERRIDES", "a", true);
-        assert_eq!(get_var!(&d, "TEST").as_deref(), Some("first"));
+        assert_eq!(get_var!(&d, "TEST").unwrap().as_deref(), Some("first"));
         d.set_var("OVERRIDES", "b", true);
-        assert_eq!(get_var!(&d, "TEST").as_deref(), Some("second"));
+        assert_eq!(get_var!(&d, "TEST").unwrap().as_deref(), Some("second"));
         d.del_var("OVERRIDES").unwrap();
-        assert_eq!(get_var!(&d, "TEST").as_deref(), Some("base"));
+        assert_eq!(get_var!(&d, "TEST").unwrap().as_deref(), Some("base"));
     }
 
     #[test]
@@ -113,11 +117,11 @@ OVERRIDES = "${MACHINE}"
             "#,
         );
 
-        assert_eq!(get_var!(&d, "TEST").as_deref(), Some("first"));
+        assert_eq!(get_var!(&d, "TEST").unwrap().as_deref(), Some("first"));
         d.set_var("MACHINE", "b", true);
-        assert_eq!(get_var!(&d, "TEST").as_deref(), Some("second"));
+        assert_eq!(get_var!(&d, "TEST").unwrap().as_deref(), Some("second"));
         d.rename_var("MACHINE", "SAVED_MACHINE").unwrap();
-        assert_eq!(get_var!(&d, "TEST").as_deref(), Some("base"));
+        assert_eq!(get_var!(&d, "TEST").unwrap().as_deref(), Some("base"));
     }
 
     #[test]
@@ -132,7 +136,7 @@ OVERRIDES = "more:specific"
             "#,
         );
 
-        assert_eq!(get_var!(&d, "TEST"), Some("4".into()));
+        assert_eq!(get_var!(&d, "TEST").unwrap(), Some("4".into()));
     }
 
     #[test]
@@ -149,7 +153,7 @@ OVERRIDES = "more"
             "#,
         );
 
-        assert_eq!(get_var!(&d, "TEST"), Some("6".into()));
+        assert_eq!(get_var!(&d, "TEST").unwrap(), Some("6".into()));
     }
 
     #[test]
@@ -164,7 +168,7 @@ TEST:append:a = "NO"
             "#,
         );
 
-        assert_eq!(get_var!(&d, "TEST"), Some("234".into()));
+        assert_eq!(get_var!(&d, "TEST").unwrap(), Some("234".into()));
     }
 
     #[test]
@@ -180,7 +184,7 @@ OVERRIDES = "b"
             "#,
         );
 
-        assert_eq!(get_var!(&d, "TEST"), Some("BASE34".into()));
+        assert_eq!(get_var!(&d, "TEST").unwrap(), Some("BASE34".into()));
     }
 
     #[test]
@@ -200,7 +204,7 @@ OVERRIDES = "b:c"
             "#,
         );
 
-        assert_eq!(get_var!(&d, "TEST"), Some("QWHAT!34".into()));
+        assert_eq!(get_var!(&d, "TEST").unwrap(), Some("QWHAT!34".into()));
     }
 
     #[test]
@@ -217,7 +221,7 @@ OVERRIDES = "a:b"
 
         d.expand_keys().unwrap();
 
-        assert_eq!(get_var!(&d, "TEST"), Some("firstOPwhy?".into()));
+        assert_eq!(get_var!(&d, "TEST").unwrap(), Some("firstOPwhy?".into()));
     }
 
     #[test]
@@ -231,7 +235,7 @@ OVERRIDES = "b:c:"
             "#,
         );
 
-        assert_eq!(get_var!(&d, "TEST"), Some("3".into()));
+        assert_eq!(get_var!(&d, "TEST").unwrap(), Some("3".into()));
     }
 
     #[test]
@@ -250,7 +254,11 @@ OVERRIDES = "a:b:c"
             "#
             ));
 
-            assert_eq!(get_var!(&d, "TEST").as_deref(), Some("5"), "{declarations}");
+            assert_eq!(
+                get_var!(&d, "TEST").unwrap().as_deref(),
+                Some("5"),
+                "{declarations}"
+            );
         }
     }
 
@@ -268,7 +276,7 @@ OVERRIDES = "a:b:c"
             "#,
         );
 
-        assert_eq!(get_var!(&d, "TEST"), Some("3".into()));
+        assert_eq!(get_var!(&d, "TEST").unwrap(), Some("3".into()));
     }
 
     #[test]
@@ -282,7 +290,7 @@ OVERRIDES = "a:b:c"
             "#,
         );
 
-        assert_eq!(get_var!(&d, "TEST"), Some("3".into()));
+        assert_eq!(get_var!(&d, "TEST").unwrap(), Some("3".into()));
     }
 
     #[test]
@@ -295,7 +303,7 @@ OVERRIDES = "a:b"
             "#,
         );
 
-        assert_eq!(get_var!(&d, "TEST"), Some("a:a".into()));
+        assert_eq!(get_var!(&d, "TEST").unwrap(), Some("a:a".into()));
     }
 
     #[test]
@@ -307,7 +315,7 @@ TEST:a:a = "second"
 OVERRIDES = "a"
             "#,
         );
-        assert_eq!(get_var!(&d, "TEST"), Some("first".into()));
+        assert_eq!(get_var!(&d, "TEST").unwrap(), Some("first".into()));
 
         let d = eval(
             r#"
@@ -316,7 +324,7 @@ TEST:a:a:a = "second"
 OVERRIDES = "a"
             "#,
         );
-        assert_eq!(get_var!(&d, "TEST"), Some("second".into()));
+        assert_eq!(get_var!(&d, "TEST").unwrap(), Some("second".into()));
 
         let d = eval(
             r#"
@@ -326,7 +334,7 @@ TEST:a:a:a = "updated"
 OVERRIDES = "a"
             "#,
         );
-        assert_eq!(get_var!(&d, "TEST"), Some("updated".into()));
+        assert_eq!(get_var!(&d, "TEST").unwrap(), Some("updated".into()));
     }
     #[test]
     fn scoped_append_accepts_reversed_override_order() {
@@ -338,7 +346,7 @@ OVERRIDES = "a:b:c"
             "#,
         );
 
-        assert_eq!(get_var!(&d, "TEST"), Some("2".into()));
+        assert_eq!(get_var!(&d, "TEST").unwrap(), Some("2".into()));
     }
 
     #[test]
@@ -355,7 +363,11 @@ OVERRIDES = "a:b:c"
             "#
             ));
 
-            assert_eq!(get_var!(&d, "TEST").as_deref(), Some("3"), "{declarations}");
+            assert_eq!(
+                get_var!(&d, "TEST").unwrap().as_deref(),
+                Some("3"),
+                "{declarations}"
+            );
         }
     }
 
@@ -371,7 +383,7 @@ OVERRIDES = "a:b:c"
             "#,
         );
 
-        assert_eq!(get_var!(&d, "TEST"), Some("4".into()));
+        assert_eq!(get_var!(&d, "TEST").unwrap(), Some("4".into()));
     }
 
     #[test]
@@ -384,7 +396,7 @@ OVERRIDES = "a:b:c"
             "#,
         );
 
-        assert_eq!(get_var!(&d, "TEST"), Some("2".into()));
+        assert_eq!(get_var!(&d, "TEST").unwrap(), Some("2".into()));
     }
 
     #[test]
@@ -400,7 +412,7 @@ OVERRIDES = "a:b:c"
                     "#
                 ));
                 assert_eq!(
-                    get_var!(&d, "TEST").as_deref(),
+                    get_var!(&d, "TEST").unwrap().as_deref(),
                     Some(winner),
                     "{first}, {second}"
                 );
@@ -418,7 +430,7 @@ OVERRIDES = "a:b:c"
             "#,
         );
 
-        assert_eq!(get_var!(&d, "TEST"), Some("12".into()));
+        assert_eq!(get_var!(&d, "TEST").unwrap(), Some("12".into()));
     }
 
     #[test]
@@ -434,7 +446,7 @@ B = "remove"
 
         d.expand_keys().unwrap();
 
-        assert_eq!(get_var!(&d, "TEST"), Some("1  3  4".into()));
+        assert_eq!(get_var!(&d, "TEST").unwrap(), Some("1  3  4".into()));
     }
 
     #[test]
@@ -452,7 +464,7 @@ Q = "remove"
         d.expand_keys().unwrap();
 
         assert_eq!(d.expand("TEST:${${B}}").unwrap(), "TEST:remove");
-        assert_eq!(get_var!(&d, "TEST"), Some("1  3".into()));
+        assert_eq!(get_var!(&d, "TEST").unwrap(), Some("1  3".into()));
     }
 
     #[test]
@@ -474,7 +486,11 @@ TEST:append = " 5 "
             d.expand_keys().unwrap();
 
             assert_eq!(d.expand("TEST:${${B}}").unwrap(), "TEST:append");
-            assert_eq!(get_var!(&d, "TEST").as_deref(), Some(expected), "{scoped}");
+            assert_eq!(
+                get_var!(&d, "TEST").unwrap().as_deref(),
+                Some(expected),
+                "{scoped}"
+            );
         }
     }
 
@@ -493,7 +509,7 @@ B = ":append"
         );
 
         d.expand_keys().unwrap();
-        assert_eq!(get_var!(&d, "TEST").unwrap(), "base12 wat");
+        assert_eq!(get_var!(&d, "TEST").unwrap().unwrap(), "base12 wat");
     }
 
     #[test]
@@ -512,12 +528,12 @@ UNASSIGNED {operator} "2"
             "#
             ));
             assert_eq!(
-                get_var!(&d, "ASSIGNED").as_deref(),
+                get_var!(&d, "ASSIGNED").unwrap().as_deref(),
                 Some(with_base),
                 "{operator}"
             );
             assert_eq!(
-                get_var!(&d, "UNASSIGNED").as_deref(),
+                get_var!(&d, "UNASSIGNED").unwrap().as_deref(),
                 Some(without_base),
                 "{operator}"
             );
@@ -534,8 +550,8 @@ DEFERRED ??= "x"
 DEFERRED:append = "y"
             "#,
         );
-        assert_eq!(get_var!(&d, "IMMEDIATE").as_deref(), Some(" y"));
-        assert_eq!(get_var!(&d, "DEFERRED").as_deref(), Some("xy"));
+        assert_eq!(get_var!(&d, "IMMEDIATE").unwrap().as_deref(), Some(" y"));
+        assert_eq!(get_var!(&d, "DEFERRED").unwrap().as_deref(), Some("xy"));
     }
 
     #[test]
@@ -549,7 +565,7 @@ TEST:b ??= "5"
 OVERRIDES = "a:b"
             "#,
         );
-        assert_eq!(get_var!(&d, "TEST"), Some("4".into()));
+        assert_eq!(get_var!(&d, "TEST").unwrap(), Some("4".into()));
     }
 
     #[test]
@@ -563,7 +579,7 @@ OVERRIDES = "a:b"
             "#,
         );
 
-        assert_eq!(get_var!(&d, "TEST"), Some("OKwat".into()));
+        assert_eq!(get_var!(&d, "TEST").unwrap(), Some("OKwat".into()));
     }
 
     #[test]
@@ -579,7 +595,7 @@ OVERRIDES = "a:b"
             "#,
         );
 
-        assert_eq!(get_var!(&d, "TEST"), Some(" 53".into()));
+        assert_eq!(get_var!(&d, "TEST").unwrap(), Some(" 53".into()));
     }
 
     #[test]
@@ -599,7 +615,7 @@ OVERRIDES = "a:b:c"
 
         d.expand_keys().unwrap();
 
-        assert_eq!(get_var!(&d, "TEST"), Some(" 5377".into()));
+        assert_eq!(get_var!(&d, "TEST").unwrap(), Some(" 5377".into()));
     }
 
     #[test]
@@ -623,7 +639,7 @@ OVERRIDES = "a:b:c"
 
         d.expand_keys().unwrap();
 
-        assert_eq!(get_var!(&d, "TEST"), Some(" 537".into()));
+        assert_eq!(get_var!(&d, "TEST").unwrap(), Some(" 537".into()));
     }
 
     #[test]
@@ -650,7 +666,11 @@ ASSIGNMENT_OVER_WEAK_DEFAULT = "assigned"
             ("ASSIGNMENT_OVER_DEFAULT", "assigned"),
             ("ASSIGNMENT_OVER_WEAK_DEFAULT", "assigned"),
         ] {
-            assert_eq!(get_var!(&d, key).as_deref(), Some(expected), "{key}");
+            assert_eq!(
+                get_var!(&d, key).unwrap().as_deref(),
+                Some(expected),
+                "{key}"
+            );
         }
     }
 
@@ -664,7 +684,7 @@ OVERRIDES = "a:b:c"
             "#,
         );
 
-        assert_eq!(get_var!(&d, "TEST"), Some("2".into()));
+        assert_eq!(get_var!(&d, "TEST").unwrap(), Some("2".into()));
     }
 
     #[test]
@@ -676,11 +696,11 @@ TEST2 = "2"
 A = "2"
             "#,
         );
-        assert_eq!(get_var!(&d, "TEST${A}"), Some("1".into()));
+        assert_eq!(get_var!(&d, "TEST${A}").unwrap(), Some("1".into()));
 
         d.expand_keys().unwrap();
 
-        assert_eq!(get_var!(&d, "TEST2"), Some("1".into()));
+        assert_eq!(get_var!(&d, "TEST2").unwrap(), Some("1".into()));
     }
 
     #[test_log::test]
@@ -698,7 +718,7 @@ OVERRIDES = "a"
 
         d.expand_keys().unwrap();
 
-        assert_eq!(get_var!(&d, "Q").unwrap(), "base me firstOK2");
+        assert_eq!(get_var!(&d, "Q").unwrap().unwrap(), "base me firstOK2");
     }
 
     #[test]
@@ -708,7 +728,7 @@ OVERRIDES = "a"
 P:inactive = ":)"
             "#,
         );
-        assert_eq!(get_var!(&d, "P:inactive").unwrap(), ":)");
+        assert_eq!(get_var!(&d, "P:inactive").unwrap().unwrap(), ":)");
     }
 
     #[test]
@@ -723,11 +743,11 @@ OVERRIDES = "t"
             "#,
         );
 
-        assert_eq!(get_var!(&d, "P").unwrap(), "tbase");
+        assert_eq!(get_var!(&d, "P").unwrap().unwrap(), "tbase");
 
         // selected start values is P:t, so P:append doesn't apply
-        assert_eq!(get_var!(&d, "P:t").unwrap(), "t");
-        assert_eq!(get_var!(&d, "P:inactive").unwrap(), ":)");
+        assert_eq!(get_var!(&d, "P:t").unwrap().unwrap(), "t");
+        assert_eq!(get_var!(&d, "P:inactive").unwrap().unwrap(), ":)");
     }
 
     #[test]
@@ -745,8 +765,8 @@ P:inactive:append:inactive = "?"
         // this :append only applies when 'inactive' is in override set, which it's not
         // applies if P:inactive is selected as starting value AND 'inactive' is in override set
 
-        assert_eq!(get_var!(&d, "P").unwrap(), "p");
-        assert_eq!(get_var!(&d, "P:inactive").unwrap(), ":)@");
+        assert_eq!(get_var!(&d, "P").unwrap().unwrap(), "p");
+        assert_eq!(get_var!(&d, "P:inactive").unwrap().unwrap(), ":)@");
     }
 
     #[test]
@@ -759,8 +779,8 @@ P:O:append = "!"
 OVERRIDES = "O"
             "#,
         );
-        assert!(get_var!(&d, "P:notexist").is_none());
-        assert_eq!(get_var!(&d, "P:O").unwrap(), "t!");
+        assert!(get_var!(&d, "P:notexist").unwrap().is_none());
+        assert_eq!(get_var!(&d, "P:O").unwrap().unwrap(), "t!");
     }
 
     #[test]
@@ -772,8 +792,8 @@ Q:a:b = "ab"
 Q:b:a = "ba"
             "#,
         );
-        assert_eq!(get_var!(&d, "Q:a:b").unwrap(), "ab");
-        assert_eq!(get_var!(&d, "Q:b:a").unwrap(), "ba");
+        assert_eq!(get_var!(&d, "Q:a:b").unwrap().unwrap(), "ab");
+        assert_eq!(get_var!(&d, "Q:b:a").unwrap().unwrap(), "ba");
     }
 
     #[test]
@@ -790,11 +810,14 @@ OVERRIDES = "{overrides}"
             ));
 
             assert_eq!(
-                get_var!(&d, "MY_VAR").as_deref(),
+                get_var!(&d, "MY_VAR").unwrap().as_deref(),
                 Some(expected),
                 "{overrides}"
             );
-            assert_eq!(get_var!(&d, "MY_VAR:a").as_deref(), Some("different!"));
+            assert_eq!(
+                get_var!(&d, "MY_VAR:a").unwrap().as_deref(),
+                Some("different!")
+            );
         }
     }
 
@@ -815,6 +838,6 @@ OVERRIDES = "a:b:c"
 
         d.expand_keys().unwrap();
 
-        assert_eq!(get_var!(&d, "MY_VAR").unwrap(), "5");
+        assert_eq!(get_var!(&d, "MY_VAR").unwrap().unwrap(), "5");
     }
 }
