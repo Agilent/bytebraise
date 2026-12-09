@@ -609,9 +609,7 @@ impl DataSmart {
         impl From<RetValue> for String {
             fn from(value: RetValue) -> Self {
                 match value {
-                    RetValue::Eager(s) => s,
-                    RetValue::Default(s) => s,
-                    RetValue::WeakDefault(s) => s,
+                    RetValue::Eager(s) | RetValue::Default(s) | RetValue::WeakDefault(s) => s,
                 }
             }
         }
@@ -619,9 +617,7 @@ impl DataSmart {
         impl AsRef<str> for RetValue {
             fn as_ref(&self) -> &str {
                 match self {
-                    RetValue::Eager(s) => s.as_ref(),
-                    RetValue::Default(s) => s.as_ref(),
-                    RetValue::WeakDefault(s) => s.as_ref(),
+                    RetValue::Eager(s) | RetValue::Default(s) | RetValue::WeakDefault(s) => s,
                 }
             }
         }
