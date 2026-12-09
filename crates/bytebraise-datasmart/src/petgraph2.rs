@@ -96,7 +96,12 @@ impl OverrideRegistration {
 
 struct ResolvedValue<'a> {
     value: String,
-    removes: HashSet<&'a str>,
+    pending_removals: HashSet<&'a str>,
+}
+
+struct ExpandedValue<'a> {
+    value: String,
+    matched_removals: HashSet<&'a str>,
 }
 
 fn override_parents(key: &str) -> impl Iterator<Item = (&str, &str)> {
@@ -273,39 +278,42 @@ impl DataSmart {
     fn expand_resolved<'a>(
         &self,
         value: &str,
-        removes: HashSet<&'a str>,
-    ) -> DataSmartResult<ResolvedValue<'a>> {
+        pending_removals: HashSet<&'a str>,
+    ) -> DataSmartResult<ExpandedValue<'a>> {
         let value = self.expand(value)?;
-        if value.is_empty() || removes.is_empty() {
-            return Ok(ResolvedValue {
+        if value.is_empty() || pending_removals.is_empty() {
+            return Ok(ExpandedValue {
                 value,
-                removes: HashSet::new(),
+                matched_removals: HashSet::new(),
             });
         }
 
-        let mut expanded_removes = HashMap::new();
-        for expression in removes {
+        let mut removals_by_word = HashMap::new();
+        for expression in pending_removals {
             for word in self.expand(expression)?.split_whitespace() {
-                expanded_removes
+                removals_by_word
                     .entry(word.to_owned())
                     .or_insert_with(Vec::new)
                     .push(expression);
             }
         }
 
-        let mut removes = HashSet::new();
+        let mut matched_removals = HashSet::new();
         let value = split_keep(&WHITESPACE_REGEX, &value)
             .into_iter()
             .filter(|word| {
-                if let Some(expressions) = expanded_removes.get(*word) {
-                    removes.extend(expressions.iter().copied());
+                if let Some(expressions) = removals_by_word.get(*word) {
+                    matched_removals.extend(expressions.iter().copied());
                     false
                 } else {
                     true
                 }
             })
             .collect();
-        Ok(ResolvedValue { value, removes })
+        Ok(ExpandedValue {
+            value,
+            matched_removals,
+        })
     }
 
     #[tracing::instrument(skip(self), ret)]
@@ -776,7 +784,7 @@ impl DataSmart {
                 };
 
                 if expand {
-                    self.expand_resolved(&resolved.value, resolved.removes)
+                    self.expand_resolved(&resolved.value, resolved.pending_removals)
                         .map(|expanded| Some(expanded.value))
                 } else {
                     Ok(Some(resolved.value))
@@ -854,10 +862,10 @@ impl DataSmart {
 
         dbg!(&operations);
 
-        let (mut value, mut removes) = if let Some(selected) = override_value {
+        let (mut value, mut pending_removals) = if let Some(selected) = override_value {
             // Carry only expressions that removed a word from the selected variant.
-            let expanded = self.expand_resolved(&selected.value, selected.removes)?;
-            (Some(selected.value), expanded.removes)
+            let expanded = self.expand_resolved(&selected.value, selected.pending_removals)?;
+            (Some(selected.value), expanded.matched_removals)
         } else {
             (None, HashSet::new())
         };
@@ -897,7 +905,7 @@ impl DataSmart {
 
                     match override_operator {
                         OverrideOperator::Remove => {
-                            removes.insert(rhs.as_str());
+                            pending_removals.insert(rhs.as_str());
                         }
                         OverrideOperator::Append => value.get_or_insert_default().push_str(rhs),
                         OverrideOperator::Prepend => {
@@ -910,7 +918,10 @@ impl DataSmart {
 
         Ok(value
             .or_else(|| weak_default.cloned())
-            .map(|value| ResolvedValue { value, removes }))
+            .map(|value| ResolvedValue {
+                value,
+                pending_removals,
+            }))
     }
 
     pub fn get_all_keys(&self) -> DataSmartResult<Vec<String>> {
