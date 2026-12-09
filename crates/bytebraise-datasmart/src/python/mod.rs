@@ -1,3 +1,6 @@
+// PyO3 0.19 generates argument extraction without explicit unsafe blocks.
+#![allow(unsafe_op_in_unsafe_fn)]
+
 use crate::Value;
 use crate::errors::{DataSmartError, DataSmartResult};
 use crate::petgraph2::DataSmart;
@@ -53,8 +56,7 @@ impl PyDataSmart {
 
     #[pyo3(signature = (var, flag, expand = true, noweakdefault = false, parsing = false, retparser = false))]
     fn getVarFlag(
-        &self,
-        py: Python<'_>,
+        slf: PyRef<'_, Self>,
         var: &str,
         flag: &str,
         expand: bool,
@@ -66,14 +68,14 @@ impl PyDataSmart {
             return Err(PyNotImplementedError::new_err("getVarFlag retparser"));
         }
 
-        self.read(|data| {
+        slf.read(|data| {
             let value = if flag == "_content" {
                 data.get_var_value(var, parsing, expand, noweakdefault)
             } else {
                 data.get_var_flag_value(var, flag, expand, noweakdefault)
             }
             .with_context(|| format!("Python getVarFlag: {var}[{flag}]"))?;
-            Ok(value.into_py(py))
+            Ok(value.into_py(slf.py()))
         })
     }
 
