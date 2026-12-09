@@ -648,117 +648,59 @@ impl DataSmart {
 
         dbg!(&resolved_variable_operations);
 
-        let mut operations = resolved_variable_operations.into_iter();
+        let mut value = override_value;
+        let mut weak_default = None;
 
-        #[derive(Debug)]
-        enum RetValue {
-            Eager(String),
-            Default(String),
-            WeakDefault(String),
-        }
-
-        impl From<RetValue> for String {
-            fn from(value: RetValue) -> Self {
-                match value {
-                    RetValue::Eager(s) | RetValue::Default(s) | RetValue::WeakDefault(s) => s,
-                }
-            }
-        }
-
-        impl AsRef<str> for RetValue {
-            fn as_ref(&self) -> &str {
-                match self {
-                    RetValue::Eager(s) | RetValue::Default(s) | RetValue::WeakDefault(s) => s,
-                }
-            }
-        }
-
-        let mut ret = if let Some(value) = override_value {
-            RetValue::Eager(value)
-        } else {
-            let Some(start) = operations.next() else {
-                return Ok(None);
-            };
-            let start = start.stmt;
-            match start.resolved_operator() {
-                Operator::Normal(NormalOperator::WeakDefault) => {
-                    RetValue::WeakDefault(start.rhs.clone())
-                }
-                Operator::Normal(NormalOperator::PlusEqual) => {
-                    RetValue::Eager(format!(" {}", start.rhs))
-                }
-                Operator::Normal(NormalOperator::EqualPlus) => {
-                    RetValue::Eager(format!("{} ", start.rhs))
-                }
-                Operator::Override(OverrideOperator::Remove) => return Ok(None),
-                _ => RetValue::Eager(start.rhs.clone()),
-            }
-        };
-
-        eprintln!("start value for get {:?} = {:?} ", parsed, ret,);
-
-        for op in operations {
-            // Weak default is handled the same as assign - priority selection happened above
+        for op in resolved_variable_operations {
+            let rhs = &op.stmt.rhs;
             match op.stmt.resolved_operator() {
                 Operator::Normal(normal_operator) => match normal_operator {
-                    NormalOperator::Assign => {
-                        ret = RetValue::Eager(op.stmt.rhs.clone());
+                    NormalOperator::Assign => value = Some(rhs.clone()),
+                    NormalOperator::Default => {
+                        value.get_or_insert_with(|| rhs.clone());
                     }
-                    NormalOperator::WeakDefault => {
-                        if !matches!(ret, RetValue::Eager(_)) {
-                            ret = RetValue::WeakDefault(op.stmt.rhs.clone());
-                        }
-                    }
-                    NormalOperator::DotEqual => {
-                        if let RetValue::Eager(value) = &mut ret {
-                            value.push_str(&op.stmt.rhs);
-                        }
-                    }
+                    NormalOperator::WeakDefault => weak_default = Some(rhs),
+                    NormalOperator::DotEqual => value.get_or_insert_default().push_str(rhs),
                     NormalOperator::EqualDot => {
-                        if matches!(ret, RetValue::Eager(_)) {
-                            ret = RetValue::Eager(format!("{}{}", op.stmt.rhs, ret.as_ref()));
-                        }
+                        value = Some(format!("{rhs}{}", value.as_deref().unwrap_or_default()));
                     }
                     NormalOperator::PlusEqual => {
-                        if let RetValue::Eager(value) = &mut ret {
-                            value.push(' ');
-                            value.push_str(&op.stmt.rhs);
-                        }
+                        let value = value.get_or_insert_default();
+                        value.push(' ');
+                        value.push_str(rhs);
                     }
                     NormalOperator::EqualPlus => {
-                        if matches!(ret, RetValue::Eager(_)) {
-                            ret = RetValue::Eager(format!("{} {}", op.stmt.rhs, ret.as_ref()));
-                        }
-                    }
-                    NormalOperator::Default => {
-                        if matches!(ret, RetValue::WeakDefault(_)) {
-                            ret = RetValue::Default(op.stmt.rhs.clone())
-                        }
+                        value = Some(format!("{rhs} {}", value.as_deref().unwrap_or_default()));
                     }
                 },
-                Operator::Override(override_operator) => match override_operator {
-                    OverrideOperator::Remove => {
-                        // TODO: aggregate all removes and do it in one shot?
-                        let mut removes: HashSet<String> = HashSet::new();
-                        removes.insert(op.stmt.rhs.clone());
-                        let new_ret = self.apply_removes(ret.as_ref(), &removes)?;
-                        ret = RetValue::Eager(new_ret);
+                Operator::Override(override_operator) => {
+                    // Deferred operations use the weak default if no immediate write set a value.
+                    if value.is_none() {
+                        value = weak_default.take().cloned();
                     }
-                    OverrideOperator::Append => {
-                        ret = RetValue::Eager(String::from(ret) + &op.stmt.rhs);
+
+                    match override_operator {
+                        OverrideOperator::Remove => {
+                            if let Some(value) = &mut value {
+                                let removes = HashSet::from([rhs.clone()]);
+                                *value = self.apply_removes(value, &removes)?;
+                            }
+                        }
+                        OverrideOperator::Append => value.get_or_insert_default().push_str(rhs),
+                        OverrideOperator::Prepend => {
+                            value.get_or_insert_default().insert_str(0, rhs)
+                        }
                     }
-                    OverrideOperator::Prepend => {
-                        ret = RetValue::Eager(format!("{}{}", op.stmt.rhs, ret.as_ref()));
-                    }
-                },
+                }
             }
         }
 
+        let value = value.or_else(|| weak_default.cloned());
         if expand {
-            return Ok(Some(self.expand(ret.as_ref())?));
+            value.map(|value| self.expand(value)).transpose()
+        } else {
+            Ok(value)
         }
-
-        Ok(Some(ret.into()))
     }
 
     pub fn get_all_keys(&self) -> DataSmartResult<Vec<String>> {

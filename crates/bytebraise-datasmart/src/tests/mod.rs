@@ -524,14 +524,18 @@ B = ":append"
                 r#"
 ASSIGNED = "base"
 ASSIGNED {operator} "2"
+DEFAULTED ?= "base"
+DEFAULTED {operator} "2"
 UNASSIGNED {operator} "2"
             "#
             ));
-            assert_eq!(
-                get_var!(&d, "ASSIGNED").unwrap().as_deref(),
-                Some(with_base),
-                "{operator}"
-            );
+            for key in ["ASSIGNED", "DEFAULTED"] {
+                assert_eq!(
+                    get_var!(&d, key).unwrap().as_deref(),
+                    Some(with_base),
+                    "{key} {operator}"
+                );
+            }
             assert_eq!(
                 get_var!(&d, "UNASSIGNED").unwrap().as_deref(),
                 Some(without_base),
@@ -656,6 +660,8 @@ ASSIGNMENT_OVER_DEFAULT ?= "default"
 ASSIGNMENT_OVER_DEFAULT = "assigned"
 ASSIGNMENT_OVER_WEAK_DEFAULT ??= "weak"
 ASSIGNMENT_OVER_WEAK_DEFAULT = "assigned"
+DEFAULT_AFTER_CONCATENATION += "first"
+DEFAULT_AFTER_CONCATENATION ?= "default"
             "#,
         );
 
@@ -665,6 +671,7 @@ ASSIGNMENT_OVER_WEAK_DEFAULT = "assigned"
             ("DEFAULT_OVER_WEAK_DEFAULT", "default"),
             ("ASSIGNMENT_OVER_DEFAULT", "assigned"),
             ("ASSIGNMENT_OVER_WEAK_DEFAULT", "assigned"),
+            ("DEFAULT_AFTER_CONCATENATION", " first"),
         ] {
             assert_eq!(
                 get_var!(&d, key).unwrap().as_deref(),
