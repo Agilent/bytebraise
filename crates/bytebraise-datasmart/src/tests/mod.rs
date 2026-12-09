@@ -83,6 +83,44 @@ TEST:more:specific = "3"
     }
 
     #[test]
+    fn changing_overrides_refreshes_a_previous_lookup() {
+        let mut d = eval(
+            r#"
+TEST = "base"
+TEST:a = "first"
+TEST:b = "second"
+            "#,
+        );
+
+        assert_eq!(get_var!(&d, "TEST").as_deref(), Some("base"));
+        d.set_var("OVERRIDES", "a", true);
+        assert_eq!(get_var!(&d, "TEST").as_deref(), Some("first"));
+        d.set_var("OVERRIDES", "b", true);
+        assert_eq!(get_var!(&d, "TEST").as_deref(), Some("second"));
+        d.del_var("OVERRIDES").unwrap();
+        assert_eq!(get_var!(&d, "TEST").as_deref(), Some("base"));
+    }
+
+    #[test]
+    fn changing_an_override_dependency_refreshes_a_previous_lookup() {
+        let mut d = eval(
+            r#"
+TEST = "base"
+TEST:a = "first"
+TEST:b = "second"
+MACHINE = "a"
+OVERRIDES = "${MACHINE}"
+            "#,
+        );
+
+        assert_eq!(get_var!(&d, "TEST").as_deref(), Some("first"));
+        d.set_var("MACHINE", "b", true);
+        assert_eq!(get_var!(&d, "TEST").as_deref(), Some("second"));
+        d.rename_var("MACHINE", "SAVED_MACHINE").unwrap();
+        assert_eq!(get_var!(&d, "TEST").as_deref(), Some("base"));
+    }
+
+    #[test]
     fn selected_descendant_excludes_ancestor_append() {
         let d = eval(
             r#"

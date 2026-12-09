@@ -253,6 +253,7 @@ impl DataSmart {
         let var = var.into();
 
         let stmt_node = parse_statement(&var, normal_operator, value.into())?;
+        *self.active_overrides.get_mut() = None;
         self.register_overrides(&stmt_node.lhs.assignment_key());
         let base = stmt_node.lhs.var_base.clone();
         let lhs_cloned = stmt_node.lhs.clone();
@@ -290,16 +291,6 @@ impl DataSmart {
         value: S,
         parsing: bool,
     ) -> Option<NodeIndex<DefaultIx>> {
-        let var = var.into();
-        let value = value.into();
-
-        #[cfg(test)]
-        if var == "OVERRIDES" && self.vars.contains_key("OVERRIDES") {
-            unimplemented!(
-                "OVERRIDES are already set! Re-computing OVERRIDES not implemented yet."
-            );
-        }
-
         self.set_var_ex(var, value, parsing, NormalOperator::Assign)
     }
 
@@ -383,6 +374,7 @@ impl DataSmart {
             return Ok(());
         }
 
+        *self.active_overrides.get_mut() = None;
         self.unregister_overrides(var);
         eprintln!("lookup: {:?}", &parsed);
 
@@ -432,6 +424,7 @@ impl DataSmart {
             return;
         }
 
+        *self.active_overrides.get_mut() = None;
         if moved_assignment == Some(true) {
             self.register_overrides(&parse_variable(new).assignment_key());
         }
@@ -611,7 +604,6 @@ impl DataSmart {
         }
 
         // TODO: only do this if needed, i.e. if any operations with overrides are present
-        // TODO: this method doesn't handle re-computing overrides!
         self.compute_overrides().unwrap();
 
         let override_state = RefCell::borrow(&self.active_overrides);
