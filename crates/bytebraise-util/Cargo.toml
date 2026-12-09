@@ -1,5 +1,6 @@
 [package]
 name = "bytebraise-util"
+description = "Shared utilities for ByteBraise"
 version = "0.1.0"
 
 edition.workspace = true
