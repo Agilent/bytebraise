@@ -1,162 +1,272 @@
-use anyhow::Context;
-use std::env::VarError;
-use std::path::PathBuf;
-
-use crate::data_smart::DataSmart;
-use crate::data_smart::variable_contents::VariableContentsAccessors;
 use crate::evaluate::{inherit, parse_config_file};
-use crate::utils::{approved_variables, which};
+use crate::utils::which;
+use anyhow::{Context, ensure};
+use bytebraise_datasmart::petgraph2::DataSmart;
+use std::env::VarError;
+use std::path::{Path, PathBuf};
 
-// TODO: allow passing in BBPATH from yb env
 pub fn find_top_dir() -> anyhow::Result<Option<PathBuf>> {
-    let d = DataSmart::new();
+    let mut data = DataSmart::new();
     let bbpath = match std::env::var("BBPATH") {
-        Ok(val) => {
-            d.set_var("BBPATH", val.clone())?;
-            Some(val)
+        Ok(value) => {
+            data.set_var("BBPATH", value.as_str(), false)?;
+            Some(value)
         }
         Err(VarError::NotPresent) => None,
-        Err(other_err) => return Err(other_err.into()),
+        Err(error) => return Err(error.into()),
     };
 
-    if let Some(layer_conf) = find_config_file("bblayers.conf", &d)? {
-        return Ok(Some(PathBuf::from(
-            layer_conf.parent().unwrap().parent().unwrap(),
-        )));
+    if let Some(file) = find_config_file("bblayers.conf", &data)? {
+        return Ok(Some(config_root(&file)?.to_path_buf()));
     }
 
     if let Some(bbpath) = bbpath
-        && let Some(bitbakeconf) = which(bbpath, "conf/bitbake.conf", false, false)?
+        && let Some(file) = which(bbpath, "conf/bitbake.conf", false, false)?
     {
-        return Ok(Some(PathBuf::from(
-            bitbakeconf.parent().unwrap().parent().unwrap(),
-        )));
+        return Ok(Some(config_root(&file)?.to_path_buf()));
     }
 
     Ok(None)
 }
 
-pub fn find_config_file(config_file_name: &str, d: &DataSmart) -> anyhow::Result<Option<PathBuf>> {
-    let bbpath = d.get_var("BBPATH")?.as_string_or_empty();
-    let bbpath_entries = bbpath.split(':').map(PathBuf::from);
+fn config_root(file: &Path) -> anyhow::Result<&Path> {
+    file.parent().and_then(Path::parent).with_context(|| {
+        format!(
+            "configuration file has no root directory: {}",
+            file.display()
+        )
+    })
+}
 
+pub fn find_config_file(
+    config_file_name: &str,
+    data: &DataSmart,
+) -> anyhow::Result<Option<PathBuf>> {
+    let bbpath = data
+        .get_var("BBPATH", false, true, false)?
+        .unwrap_or_default();
+    let entries = bbpath.split(':').map(Path::new);
     let cwd = std::env::current_dir()?;
-    let path_ancestors = cwd.ancestors().map(PathBuf::from);
 
-    for search_path in bbpath_entries.chain(path_ancestors) {
-        let candidate_file = search_path.join("conf").join(config_file_name);
-        if candidate_file.exists() {
-            return Ok(Some(candidate_file.canonicalize().unwrap()));
+    for search_path in entries.chain(cwd.ancestors()) {
+        let candidate = search_path.join("conf").join(config_file_name);
+        if candidate.try_exists()? {
+            let candidate = candidate.canonicalize()?;
+            return Ok(Some(candidate));
         }
     }
 
     Ok(None)
 }
 
+#[derive(Default)]
 pub struct CookerDataBuilder {
-    basedata: DataSmart,
     data: DataSmart,
-}
-
-impl Default for CookerDataBuilder {
-    fn default() -> Self {
-        Self::new()
-    }
 }
 
 impl CookerDataBuilder {
     pub fn new() -> Self {
-        // TODO BB_ORIGENV, worker vs server context, multiconfigs
-        Self {
-            basedata: DataSmart::new(),
-            data: DataSmart::new(),
-        }
+        Self::default()
     }
 
     pub fn parse_base_configuration(&self) -> anyhow::Result<()> {
         self.parse_configuration_files()?;
-
-        //let valid: VariableContents = self.data.get_var("BB_INVALIDCONF")?.unwrap();
-        //assert!(valid.as_or_default::<bool>());
-
         Ok(())
     }
 
     pub fn parse_configuration_files(&self) -> anyhow::Result<DataSmart> {
-        let data = self.data.create_copy();
+        let layer_config = find_config_file("bblayers.conf", &self.data)?
+            .context("could not find conf/bblayers.conf")?;
+        self.parse_configuration(&layer_config)
+    }
 
-        // TODO multiconfig
-        data.set_var("BB_CURRENT_MC", "default")?;
+    fn parse_configuration(&self, layer_config: &Path) -> anyhow::Result<DataSmart> {
+        let mut data = self.data.snapshot();
 
-        // TODO prefiles
+        // TODO multiconfig and prefiles
+        data.set_var("BB_CURRENT_MC", "default", false)?;
+        let root = config_root(layer_config)?;
+        data.set_var(
+            "TOPDIR",
+            root.to_str().context("TOPDIR is not UTF-8")?,
+            false,
+        )?;
+        parse_config_file(layer_config, &mut data)?;
 
-        if let Some(layerconf) = find_config_file("bblayers.conf", &data)? {
-            data.set_var("TOPDIR", layerconf.parent().unwrap().parent().unwrap())?;
-            parse_config_file(layerconf, &data)?;
-
-            let layers: Vec<_> = data
-                .get_var("BBLAYERS")?
-                .as_string_or_empty()
-                .split_whitespace()
-                .map(PathBuf::from)
-                .collect();
-
-            let broken_layers = layers
-                .iter()
-                .filter(|path| !path.is_dir())
-                .collect::<Vec<_>>();
-            assert!(
-                broken_layers.is_empty(),
-                "these layers don't exist: {broken_layers:?}"
+        let layers = data
+            .get_var("BBLAYERS", false, true, false)?
+            .unwrap_or_default();
+        let layers = layers.split_whitespace().map(Path::new);
+        for layer in layers.clone() {
+            ensure!(
+                layer.is_dir(),
+                "layer directory does not exist: {}",
+                layer.display()
             );
-
-            let approved_variables = approved_variables();
-            for mut layer in layers {
-                if layer.display().to_string().contains('~')
-                    && approved_variables.contains(&String::from("HOME"))
-                {
-                    layer = layer.canonicalize().unwrap();
-                }
-
-                assert!(!layer.display().to_string().ends_with('/'));
-
-                data.set_var("LAYERDIR", layer.clone())?;
-                // TODO: use Python re?
-                data.set_var("LAYERDIR_RE", regex::escape(layer.to_str().unwrap()))?;
-
-                parse_config_file(layer.join("conf").join("layer.conf"), &data)?;
-
-                data.expand_varref("LAYERDIR")?;
-                data.expand_varref("LAYERDIR_RE")?;
-            }
-
-            data.del_var("LAYERDIR");
-            data.del_var("LAYERDIR_RE");
-        } else {
-            panic!();
         }
 
-        let _bbfiles_dynamic = data.get_var("BBFILES_DYNAMIC")?.as_string_or_empty();
-        let _collections = data.get_var("BBFILE_COLLECTIONS")?.as_string_or_empty();
+        for layer in layers {
+            let name = layer.to_str().context("LAYERDIR is not UTF-8")?;
+            data.set_var("LAYERDIR", name, false)?;
+            data.set_var("LAYERDIR_RE", regex::escape(name), false)?;
+            parse_config_file(layer.join("conf/layer.conf"), &mut data)?;
+            data.expand_varref("LAYERDIR")?;
+            data.expand_varref("LAYERDIR_RE")?;
+        }
 
-        let _layerseries = data.get_var("LAYERSERIES_CORENAMES")?.as_string_or_empty();
+        data.del_var("LAYERDIR")?;
+        data.del_var("LAYERDIR_RE")?;
+        parse_config_file("conf/bitbake.conf", &mut data)?;
 
-        //panic!("bbpath: {:?}", data.get_var("BBPATH")?);
-        //panic!("{:?}", data.get_var("COREBASE")?);
-        parse_config_file(PathBuf::from("conf").join("bitbake.conf"), &data)?;
-
-        // TODO: post-files
-
-        inherit("base.bbclass", &data)?;
-
-        for bbclass in data
-            .get_var("INHERIT")?
-            .as_string_or_empty()
-            .split_whitespace()
-        {
-            inherit(bbclass, &data).with_context(|| format!("unable to inherit {bbclass}"))?;
+        inherit("base", &mut data)?;
+        let classes = data
+            .get_var("INHERIT", false, true, false)?
+            .unwrap_or_default();
+        for class in classes.split_whitespace() {
+            inherit(class, &mut data).with_context(|| format!("unable to inherit {class}"))?;
         }
 
         Ok(data)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bytebraise_datasmart::Value;
+    use std::fs;
+
+    fn write(root: &Path, name: &str, contents: &str) {
+        let file = root.join(name);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, contents).unwrap();
+    }
+
+    #[test]
+    fn configuration_loads_two_layers_then_the_base_and_inherited_classes() {
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path().canonicalize().unwrap();
+        write(
+            &root,
+            "conf/bblayers.conf",
+            r#"
+BBLAYERS = "${TOPDIR}/meta.one ${TOPDIR}/meta.two"
+"#,
+        );
+        write(
+            &root,
+            "meta.one/conf/layer.conf",
+            r#"
+BBPATH = "${LAYERDIR}"
+BBFILES += "${LAYERDIR}/recipes/*.bb"
+FIRST_PATTERN = "^${LAYERDIR_RE}/"
+"#,
+        );
+        write(
+            &root,
+            "meta.two/conf/layer.conf",
+            r#"
+BBPATH .= ":${LAYERDIR}"
+BBFILES += "${LAYERDIR}/recipes/*.bb"
+SECOND_PATTERN = "^${LAYERDIR_RE}/"
+"#,
+        );
+        write(
+            &root,
+            "meta.one/conf/bitbake.conf",
+            r#"
+include fragment.inc
+include absent.inc
+require required.inc
+ORDER = "${FRAGMENT}:${REQUIRED}"
+export CAPTURED := "${ORDER}"
+INHERIT = "extra"
+"#,
+        );
+        write(&root, "meta.one/fragment.inc", "FRAGMENT = \"wrong\"\n");
+        write(
+            &root,
+            "meta.one/conf/fragment.inc",
+            "FRAGMENT = \"nearby\"\n",
+        );
+        write(&root, "meta.two/required.inc", "REQUIRED = \"required\"\n");
+        write(
+            &root,
+            "meta.one/classes/base.bbclass",
+            r#"
+ORDER .= ":base"
+do_smoke() {
+    echo smoke
+}
+addtask smoke
+"#,
+        );
+        write(
+            &root,
+            "meta.two/classes/extra.bbclass",
+            "ORDER .= \":extra\"\n",
+        );
+
+        let mut builder = CookerDataBuilder::new();
+        builder
+            .data
+            .set_var("BBPATH", root.to_str().unwrap(), false)
+            .unwrap();
+        let data = builder.parse_configuration_files().unwrap();
+        let read = |key| data.get_var(key, false, true, false).unwrap();
+
+        assert_eq!(
+            read("BBFILES")
+                .unwrap()
+                .split_whitespace()
+                .map(PathBuf::from)
+                .collect::<Vec<_>>(),
+            [
+                root.join("meta.one/recipes/*.bb"),
+                root.join("meta.two/recipes/*.bb")
+            ]
+        );
+        for (key, layer) in [
+            ("FIRST_PATTERN", "meta.one"),
+            ("SECOND_PATTERN", "meta.two"),
+        ] {
+            let escaped = regex::escape(root.join(layer).to_str().unwrap());
+            assert_eq!(read(key), Some(format!("^{escaped}/")));
+        }
+        assert_eq!(read("LAYERDIR"), None);
+        assert_eq!(read("LAYERDIR_RE"), None);
+        assert_eq!(read("ORDER").as_deref(), Some("nearby:required:base:extra"));
+        assert_eq!(read("CAPTURED").as_deref(), Some("nearby:required"));
+        assert_eq!(
+            data.get_var_flag_value("CAPTURED", "export", true, false)
+                .unwrap(),
+            Some(Value::Integer(1))
+        );
+        assert_eq!(
+            data.get_var_flag_value("do_smoke", "task", true, false)
+                .unwrap(),
+            Some(Value::Integer(1))
+        );
+        assert_eq!(
+            builder.data.get_var("ORDER", false, true, false).unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn a_missing_require_inside_an_optional_include_reports_its_source() {
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path();
+        write(root, "conf/main.conf", "include child.inc\n");
+        write(root, "conf/child.inc", "require missing.inc\n");
+
+        let error =
+            parse_config_file(root.join("conf/main.conf"), &mut DataSmart::new()).unwrap_err();
+        let message = format!("{error:#}");
+        assert!(message.contains("conf/child.inc"), "{message}");
+        assert!(
+            message.contains("required file missing.inc not found"),
+            "{message}"
+        );
     }
 }

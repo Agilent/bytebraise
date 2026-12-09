@@ -1,11 +1,10 @@
 use std::collections::HashSet;
-use std::convert::TryInto;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use lazy_static::lazy_static;
 
-use crate::data_smart::DataSmart;
+use bytebraise_datasmart::petgraph2::DataSmart;
 
 pub fn which<P: AsRef<str>, I: AsRef<Path>>(
     path: P,
@@ -44,22 +43,13 @@ pub fn contains<'a, V: AsRef<str>, C: AsRef<str>>(
     false_value: &'a str,
     d: &DataSmart,
 ) -> anyhow::Result<&'a str> {
-    let variable = variable.as_ref();
-    let check_values = check_values.as_ref();
-
-    if let Some(val) = d.get_var(variable)? {
-        let val: String = val.try_into().unwrap(); // TODO error
-
-        let val: HashSet<_> = val.split_whitespace().collect();
-        let check_values: HashSet<_> = check_values.split_whitespace().collect();
-
-        return Ok(match check_values.is_subset(&val) {
-            true => true_value,
-            false => false_value,
-        });
-    }
-
-    Ok(false_value)
+    Ok(
+        if d.contains_words(variable.as_ref(), check_values.as_ref())? {
+            true_value
+        } else {
+            false_value
+        },
+    )
 }
 
 lazy_static! {

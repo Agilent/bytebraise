@@ -1,12 +1,11 @@
-use crate::data_smart::DataSmart;
-
-const BBTASKS: &str = "__BBTASKS";
+use bytebraise_datasmart::Value;
+use bytebraise_datasmart::petgraph2::DataSmart;
 
 pub fn add_task<T>(
     task: T,
     _before: Vec<String>,
     _after: Vec<String>,
-    d: &DataSmart,
+    d: &mut DataSmart,
 ) -> anyhow::Result<()>
 where
     T: ToString,
@@ -16,13 +15,6 @@ where
         task = "do_".to_string() + &task;
     }
 
-    d.set_var_flag(task, "task", "1")?;
-    //
-    // let bbtasks: BTreeSet<VariableContents> = d
-    //     .get_var_opt(BBTASKS, GetVarOptions::default().expand(false))?
-    //     .unwrap()
-    //     .try_into()
-    //     .unwrap();
-
+    d.set_var_flag_value(&task, "task", Value::Integer(1));
     Ok(())
 }

@@ -1,326 +1,257 @@
-use crate::build;
-use crate::data_smart::variable_contents::{VariableContents, VariableContentsAccessors};
-use crate::data_smart::{DataSmart, GetVarOptions};
-#[cfg(feature = "python")]
-use crate::python::method_pool::compile_function;
-use anyhow::Context;
+use crate::{build, utils::which};
+use anyhow::{Context, bail};
+use bytebraise_datasmart::Value;
 use bytebraise_datasmart::errors::DataSmartResult;
-use bytebraise_syntax::parser::parser::parse_bitbake_from_str;
+use bytebraise_datasmart::petgraph2::DataSmart;
+#[cfg(feature = "python")]
+use bytebraise_datasmart::python::compile_function;
+use bytebraise_syntax::parser::parse_bitbake_from_str;
 use bytebraise_syntax::syntax::ast::nodes::{
     Assignment, Directive, PythonDef, Root, RootItem, Task,
 };
 use bytebraise_syntax::syntax::ast::{AstNode, AstToken};
-use bytebraise_syntax::syntax::syntax_kind::SyntaxKind;
-use std::fs::File;
-use std::io::Read;
+use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::utils::which;
-
 pub trait Evaluate {
-    fn evaluate(&self, d: &DataSmart) -> DataSmartResult<()>;
+    fn evaluate(&self, data: &mut DataSmart) -> DataSmartResult<()>;
 }
 
 impl Evaluate for Root {
-    fn evaluate(&self, d: &DataSmart) -> DataSmartResult<()> {
-        // TODO provide option to disable?
-        if d.get_var("TOPDIR")?.is_none() {
-            let topdir = std::env::current_dir()?;
-            d.set_var("TOPDIR", topdir.display().to_string())?;
-        }
-
-        for item in self.items() {
-            item.evaluate(d)?;
-        }
-
-        Ok(())
+    fn evaluate(&self, data: &mut DataSmart) -> DataSmartResult<()> {
+        Metadata::new(data).evaluate_root(self)
     }
 }
 
 impl Evaluate for RootItem {
-    fn evaluate(&self, d: &DataSmart) -> DataSmartResult<()> {
-        match self {
-            RootItem::Assignment(e) => e.evaluate(d),
-            RootItem::Directive(directive) => directive.evaluate(d),
-            RootItem::PythonDef(p) => p.evaluate(d),
-            RootItem::Task(t) => t.evaluate(d),
-            _ => unimplemented!("{:?}", self),
-        }
+    fn evaluate(&self, data: &mut DataSmart) -> DataSmartResult<()> {
+        Metadata::new(data).evaluate_item(self)
+    }
+}
+
+impl Evaluate for Directive {
+    fn evaluate(&self, data: &mut DataSmart) -> DataSmartResult<()> {
+        Metadata::new(data).evaluate_directive(self)
+    }
+}
+
+impl Evaluate for Assignment {
+    fn evaluate(&self, data: &mut DataSmart) -> DataSmartResult<()> {
+        bytebraise_datasmart::evaluate::Evaluate::evaluate(self, data)
     }
 }
 
 impl Evaluate for Task {
-    fn evaluate(&self, d: &DataSmart) -> DataSmartResult<()> {
-        if self.is_anonymous_python() {
-            // TODO
-        }
-
-        let funcname = self.name_or_anonymous();
-
+    fn evaluate(&self, data: &mut DataSmart) -> DataSmartResult<()> {
+        let name = self.name_or_anonymous();
         if self.is_python() {
-            d.set_var_flag(&funcname, "python", "1")?;
+            data.set_var_flag(&name, "python", "1");
         } else {
-            d.del_var_flag(&funcname, "python");
+            data.del_var_flag(&name, "python");
         }
 
         if self.is_fakeroot() {
-            d.set_var_flag(&funcname, "fakeroot", "1")?;
+            data.set_var_flag(&name, "fakeroot", "1");
         } else {
-            d.del_var_flag(&funcname, "fakeroot");
+            data.del_var_flag(&name, "fakeroot");
         }
 
-        d.set_var_flag(&funcname, "func", "1")?;
-        let body = self.body().syntax().text().to_string();
-        d.set_var_opt(&funcname, body, true)?;
+        data.set_var_flag(&name, "func", "1");
+        data.set_var(name, self.body().syntax().text().to_string(), true)?;
         Ok(())
     }
 }
 
 impl Evaluate for PythonDef {
-    fn evaluate(&self, d: &DataSmart) -> DataSmartResult<()> {
-        let function = self.function_name().syntax().to_string();
+    fn evaluate(&self, data: &mut DataSmart) -> DataSmartResult<()> {
+        let name = self.function_name().syntax().to_string();
         let body = self.syntax().text().to_string();
 
         #[cfg(feature = "python")]
-        compile_function(&function, &body)?;
+        compile_function(&name, &body)?;
 
-        d.set_var_flag(&function, "func", "1")?;
-        d.set_var_flag(&function, "python", "1")?;
-        d.set_var_opt(&function, body, true)?;
-        // TODO filename, lineno
+        data.set_var_flag(&name, "func", "1");
+        data.set_var_flag(&name, "python", "1");
+        data.set_var(name, body, true)?;
         Ok(())
     }
 }
 
-impl Evaluate for Directive {
-    fn evaluate(&self, d: &DataSmart) -> DataSmartResult<()> {
-        match self {
-            Directive::Export(e) => {
-                if let Some(assignment) = e.assignment().as_ref() {
-                    evaluate_assignment_expression(d, assignment, true)
-                } else {
-                    let var = e.var();
-                    // TODO: enforce at parse-time so we don't need to do it here
-                    assert!(var.varflag().is_none(), "cannot export varflag");
-
-                    let var = var.identifier();
-                    // TODO: int 1, not string "1"
-                    d.set_var_flag(var.syntax().text().to_string(), "export", "1")?;
-                    Ok(())
-                }
-            }
-            Directive::Include(i) => {
-                let what_files = d.expand(i.value().text())?.unwrap_or_default();
-                for file_name in what_files.split_whitespace() {
-                    // TODO: implement require vs include
-                    include_single_file(d, file_name)?;
-                }
-                Ok(())
-            }
-            Directive::Require(r) => {
-                let what_files = d.expand(r.value().text())?.unwrap_or_default();
-                for file_name in what_files.split_whitespace() {
-                    // TODO: implement require vs include
-                    include_single_file(d, file_name)?;
-                }
-                Ok(())
-            }
-            Directive::Inherit(i) => {
-                let what_classes = d.expand(i.value().text())?.unwrap_or_default();
-                for class in what_classes.split_whitespace() {
-                    inherit(class, d)?;
-                }
-                Ok(())
-            }
-            Directive::AddTask(a) => {
-                build::add_task(
-                    a.task_name().syntax().text(),
-                    a.before_names(),
-                    a.after_names(),
-                    d,
-                )?;
-                Ok(())
-            }
-            Directive::ExportFunctions(_e) => Ok(()),
-            Directive::AddHandler(_a) => Ok(()),
-            _ => unimplemented!("{:?}", self),
-        }
-    }
+pub fn parse_config_file(file: impl AsRef<Path>, data: &mut DataSmart) -> DataSmartResult<()> {
+    let mut metadata = Metadata::new(data);
+    let file = metadata.resolve_file(file.as_ref())?;
+    metadata.evaluate_file(file)
 }
 
-impl Evaluate for Assignment {
-    fn evaluate(&self, d: &DataSmart) -> DataSmartResult<()> {
-        evaluate_assignment_expression(d, self, false)
-    }
+pub fn inherit(class: impl AsRef<Path>, data: &mut DataSmart) -> DataSmartResult<()> {
+    Metadata::new(data).inherit(class.as_ref())
 }
 
-fn evaluate_assignment_expression(
-    data: &DataSmart,
-    expr: &Assignment,
-    is_exported: bool,
-) -> DataSmartResult<()> {
-    let ident = expr.left();
-    let key = ident.identifier().syntax().text().to_string();
-    let mut varflag_text = ident.varflag().map(|v| v.value().to_string());
-    let assigned_value = expr.right().value().to_string();
+struct Metadata<'a> {
+    data: &'a mut DataSmart,
+    files: Vec<PathBuf>,
+}
 
-    let new_value: VariableContents;
-
-    if is_exported {
-        // TODO literal 1, not string "1"
-        data.set_var_flag(&key, "export", "1")?;
-    }
-
-    fn _get_func(
-        data: &DataSmart,
-        key: &str,
-        flag: Option<&str>,
-    ) -> DataSmartResult<Option<VariableContents>> {
-        let get_opts = GetVarOptions::default()
-            .no_weak_default(true)
-            .parsing(true)
-            .expand(false);
-        match flag {
-            Some(flag) => data.get_var_flag_contents(key, flag, get_opts),
-            None => data.get_var_opt(key, get_opts),
+impl<'a> Metadata<'a> {
+    fn new(data: &'a mut DataSmart) -> Self {
+        Self {
+            data,
+            files: Vec::new(),
         }
     }
 
-    match expr.op().syntax().kind() {
-        SyntaxKind::Equals => new_value = assigned_value.into(),
-        SyntaxKind::WeakEquals => {
-            new_value = assigned_value.into();
-            assert!(varflag_text.is_none(), "cannot weak assign variable flag");
-            varflag_text = Some(String::from("_defaultval"));
+    fn evaluate_root(&mut self, root: &Root) -> DataSmartResult<()> {
+        if self.data.get_var("TOPDIR", false, true, false)?.is_none() {
+            let topdir = std::env::current_dir()?;
+            let topdir = topdir.to_str().context("TOPDIR is not UTF-8")?;
+            self.data.set_var("TOPDIR", topdir, false)?;
         }
 
-        SyntaxKind::DefaultEquals
-        | SyntaxKind::PlusEquals
-        | SyntaxKind::EqualsPlus
-        | SyntaxKind::EqualsDot
-        | SyntaxKind::DotEquals
-        | SyntaxKind::ColonEquals => {
-            let current_value = _get_func(data, key.as_str(), varflag_text.as_deref())
-                .with_context(|| format!("failure getting value for {key}"))?;
+        for item in root.items() {
+            self.evaluate_item(&item)?;
+        }
+        Ok(())
+    }
 
-            match expr.op().syntax().kind() {
-                SyntaxKind::DefaultEquals => {
-                    new_value = match current_value {
-                        Some(val) => val,
-                        None => assigned_value.into(),
-                    }
+    fn evaluate_item(&mut self, item: &RootItem) -> DataSmartResult<()> {
+        match item {
+            RootItem::Assignment(item) => item.evaluate(self.data),
+            RootItem::Directive(item) => self.evaluate_directive(item),
+            RootItem::PythonDef(item) => item.evaluate(self.data),
+            RootItem::Task(item) => item.evaluate(self.data),
+            _ => bail!("unsupported metadata item: {}", item.syntax().text()),
+        }
+    }
+
+    fn evaluate_directive(&mut self, directive: &Directive) -> DataSmartResult<()> {
+        match directive {
+            Directive::Export(export) => {
+                let assignment = export.assignment();
+                let var = assignment
+                    .as_ref()
+                    .map_or_else(|| export.var(), Assignment::left);
+                if var.varflag().is_some() {
+                    bail!("cannot export a variable flag");
                 }
-                SyntaxKind::ColonEquals => {
-                    let e = data.create_copy();
-                    new_value = e
-                        .expand_with_varname(assigned_value.as_str(), format!("{key}[:=]"))
-                        .with_context(|| format!("error expanding {}", assigned_value))?
-                        .unwrap()
-                        .into();
+
+                let name = var.identifier().syntax().text().to_string();
+                self.data
+                    .set_var_flag_value(&name, "export", Value::Integer(1));
+                if let Some(assignment) = assignment {
+                    assignment.evaluate(self.data)?;
                 }
-                SyntaxKind::PlusEquals => {
-                    new_value =
-                        format!("{} {}", current_value.as_string_or_empty(), assigned_value).into();
+            }
+            Directive::Include(include) => self.include(include.value().text(), false)?,
+            Directive::Require(require) => self.include(require.value().text(), true)?,
+            Directive::Inherit(inherit) => {
+                let classes = self.data.expand(inherit.value().text())?;
+                for class in classes.split_whitespace() {
+                    self.inherit(Path::new(class))?;
                 }
-                SyntaxKind::EqualsPlus => {
-                    new_value =
-                        format!("{} {}", assigned_value, current_value.as_string_or_empty()).into();
+            }
+            Directive::AddTask(task) => build::add_task(
+                task.task_name().syntax().text(),
+                task.before_names(),
+                task.after_names(),
+                self.data,
+            )?,
+            Directive::ExportFunctions(_) | Directive::AddHandler(_) => {}
+            _ => bail!("unsupported directive: {}", directive.syntax().text()),
+        }
+        Ok(())
+    }
+
+    fn bbpath(&self) -> DataSmartResult<String> {
+        Ok(self
+            .data
+            .get_var("BBPATH", false, true, false)?
+            .unwrap_or_default())
+    }
+
+    fn resolve_file(&self, file: &Path) -> DataSmartResult<PathBuf> {
+        if file.is_absolute() {
+            return Ok(file.to_path_buf());
+        }
+
+        let bbpath = self.bbpath()?;
+        which(&bbpath, file, false, false)?
+            .with_context(|| format!("{} not found in BBPATH ({bbpath})", file.display()))
+    }
+
+    fn evaluate_file(&mut self, file: PathBuf) -> DataSmartResult<()> {
+        let file = file
+            .canonicalize()
+            .with_context(|| format!("resolving metadata file {}", file.display()))?;
+        if self.files.contains(&file) {
+            bail!("recursive inclusion of {}", file.display());
+        }
+
+        let source = fs::read_to_string(&file)
+            .with_context(|| format!("reading metadata file {}", file.display()))?;
+        self.files.push(file);
+        let result = self.evaluate_root(&parse_bitbake_from_str(&source));
+        let file = self.files.pop().unwrap();
+        result.with_context(|| format!("evaluating metadata file {}", file.display()))
+    }
+
+    fn include(&mut self, expression: &str, required: bool) -> DataSmartResult<()> {
+        let files = self.data.expand(expression)?;
+        for file in files.split_whitespace().map(Path::new) {
+            let path = if file.is_absolute() {
+                file.try_exists()?.then(|| file.to_path_buf())
+            } else {
+                let parent = self.files.last().and_then(|source| source.parent());
+                let nearby = parent
+                    .map(|parent| parent.join(file))
+                    .filter(|path| path.exists());
+                match nearby {
+                    Some(path) => Some(path),
+                    None => which(self.bbpath()?, file, false, false)?,
                 }
-                SyntaxKind::DotEquals => {
-                    new_value =
-                        format!("{}{}", current_value.as_string_or_empty(), assigned_value).into();
-                }
-                SyntaxKind::EqualsDot => {
-                    new_value =
-                        format!("{}{}", assigned_value, current_value.as_string_or_empty()).into();
-                }
-                _ => unreachable!(),
+            };
+
+            if let Some(path) = path {
+                self.evaluate_file(path)?;
+            } else if required {
+                bail!("required file {} not found", file.display());
             }
         }
-        _ => unreachable!(),
-    };
-
-    if let Some(flag) = varflag_text {
-        data.set_var_flag(key, flag, new_value)?;
-    } else {
-        data.set_var_opt(key, new_value, true)?;
+        Ok(())
     }
 
-    Ok(())
-}
-
-// TODO: handle require vs include
-fn include_single_file<F: AsRef<Path>>(data: &DataSmart, file_name: F) -> DataSmartResult<()> {
-    // TODO prevent recursion
-
-    let mut file_name = file_name.as_ref().to_path_buf();
-    if file_name.is_relative() {
-        let dname = file_name.parent().unwrap();
-        // TODO: don't use display(), just add flavor of |which| that takes slice?
-        let abs_file_name = which(
-            format!(
-                "{}:{}",
-                dname.display(),
-                data.get_var("BBPATH").unwrap().as_string_or_empty()
-            ),
-            file_name,
-            false,
-            false,
-        )?;
-
-        // TODO mark dependency stuff
-
-        if abs_file_name.is_none() {
-            // TODO
-            return Ok(());
-            //unimplemented!();
+    fn inherit(&mut self, class: &Path) -> DataSmartResult<()> {
+        let mut file = class.to_path_buf();
+        if !file.is_absolute() && file.components().count() == 1 {
+            file.set_extension("bbclass");
+            file = Path::new("classes").join(file);
         }
 
-        file_name = abs_file_name.unwrap();
+        let file = self
+            .resolve_file(&file)
+            .with_context(|| format!("finding class {}", class.display()))?;
+        self.evaluate_file(file)
     }
-
-    parse_config_file(&file_name, data)
-        .with_context(|| format!("failure including file {:?}", file_name))?;
-
-    Ok(())
 }
 
-pub fn parse_config_file<F: AsRef<Path>>(file: F, d: &DataSmart) -> DataSmartResult<()> {
-    let mut source = String::new();
-    let mut file = file.as_ref().to_path_buf();
+#[cfg(all(test, feature = "python"))]
+#[test]
+fn metadata_python_definitions_read_the_new_datastore() {
+    let metadata = parse_bitbake_from_str(
+        r#"
+def bytebraise_migration_helper(d):
+    return d.getVar("SOURCE")
 
-    // TODO extract to method, resolve_file
-
-    if !file.is_absolute() {
-        let bbpath = d.get_var("BBPATH")?.as_string();
-        let newfn = which(&bbpath, &file, false, false)?;
-        // TODO avoid clone
-        let newfn = newfn
-            .clone()
-            .ok_or_else(|| anyhow::anyhow!("file {:?} not found in {}", newfn, bbpath))?;
-        file = newfn;
-    }
-
-    if file.extension().map(|e| e.to_str().unwrap()) != Some("conf") {
-        //anyhow::bail!("expected .conf file extension; file is: {:?}", &file);
-    }
-
-    println!("file: {:?}", file);
-    File::open(&file)?.read_to_string(&mut source)?;
-    let res = parse_bitbake_from_str(&source);
-    res.evaluate(d)
-        .with_context(|| format!("failure to evaluate metadata for {:?}", file))?;
-    Ok(())
-}
-
-pub fn inherit<F: AsRef<Path>>(file: F, d: &DataSmart) -> DataSmartResult<()> {
-    let mut file = file.as_ref().to_path_buf();
-    if !file.is_absolute() && file.extension().unwrap_or_default() != ".bbclass" {
-        file.set_extension("bbclass");
-        file = PathBuf::from("classes").join(file);
-    }
-
-    // TODO: inherit cache
-    eprintln!("{file:?}");
-    parse_config_file(file, d)
+SOURCE = "loaded"
+RESULT := "${@bytebraise_migration_helper(d)}"
+SOURCE = "changed"
+"#,
+    );
+    let mut data = DataSmart::new();
+    metadata.evaluate(&mut data).unwrap();
+    assert_eq!(
+        data.get_var("RESULT", false, true, false)
+            .unwrap()
+            .as_deref(),
+        Some("loaded")
+    );
 }

@@ -6,10 +6,8 @@ This is very early code and still somewhat a testbed for ideas.
 
 ## What is implemented
 * Lexer and parser for the BitBake language, backed by [Rowan](https://github.com/rust-analyzer/rowan)
-* Partial re-implementation of [`DataSmart`](https://github.com/openembedded/bitbake/blob/master/lib/bb/data_smart.py)
-  * Notably lacking: caching, variable history, and the new `:` override syntax
-* Proof-of-concept Python support - enable with the `python` feature when building
-  * See for example: https://github.com/Agilent/bytebraise/blob/main/src/data_smart/variable_parse.rs
+* A partial implementation of [`DataSmart`](https://github.com/openembedded/bitbake/blob/master/lib/bb/data_smart.py) in `bytebraise-datasmart`, with colon overrides, varflags, and dependency-based expansion caching. Variable history remains unimplemented.
+* Optional inline Python expansion and Python function definitions, enabled by the `python` feature
 
 ## FAQ
 **Q:** Do you intend to replace BitBake?<br/>
