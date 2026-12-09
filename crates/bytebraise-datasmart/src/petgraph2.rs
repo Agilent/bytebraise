@@ -29,6 +29,8 @@ use crate::variable_operation::{NormalOperator, Operator, OverrideOperator};
 use crate::variable_parser::VariableExpressionKind::{Assignment, OverrideOperation};
 use crate::variable_parser::{BITBAKE_OVERRIDE_REGEX, parse_statement, parse_variable};
 use anyhow::{Context, bail};
+#[cfg(feature = "python")]
+use bytebraise_util::split::ReplaceFallible;
 use bytebraise_util::split::{replace_all, split_filter_empty, split_keep};
 use fxhash::FxHashMap;
 use indexmap::{IndexMap, IndexSet};
@@ -46,6 +48,8 @@ use std::fs::File;
 use std::io::Write;
 use std::path::Path;
 use std::sync::LazyLock;
+#[cfg(feature = "python")]
+use std::{cell::Cell, rc::Rc};
 
 #[cfg(test)]
 #[path = "tests/expansion_cache.rs"]
@@ -56,12 +60,20 @@ static VAR_EXPANSION_REGEX: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\$\{[a-zA-Z0-9\-_+./~]+?}").unwrap());
 
 static PYTHON_EXPANSION_REGEX: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\$\{@.+?}").unwrap());
+    LazyLock::new(|| Regex::new(r"\$\{@(?:\{.*?\}|.)+?\}").unwrap());
 
 static WHITESPACE_REGEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s").unwrap());
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct DataSmart {
+    #[cfg(feature = "python")]
+    state: Rc<Store>,
+    #[cfg(not(feature = "python"))]
+    state: Store,
+}
+
+#[derive(Debug, Default)]
+struct Store {
     ds: StableGraph<Variable, ()>,
     vars: FxHashMap<String, NodeIndex<DefaultIx>>,
     // expand_varref uses insertion order. Deleted keys keep their place.
@@ -73,6 +85,25 @@ pub struct DataSmart {
     expanding_vars: RefCell<HashSet<String>>,
     active_overrides: RefCell<Option<IndexSet<String>>>,
     inside_compute_overrides: RefCell<()>,
+    #[cfg(feature = "python")]
+    python: PythonState,
+}
+
+#[cfg(feature = "python")]
+#[derive(Debug, Default)]
+struct PythonState {
+    read_depth: Cell<usize>,
+    expansions: Cell<u64>,
+    volatile_overrides: Cell<bool>,
+    active: RefCell<Vec<PythonExpansion>>,
+}
+
+#[cfg(feature = "python")]
+#[derive(Debug, Eq, PartialEq)]
+enum PythonExpansion {
+    Variable(String),
+    Flag(String, String),
+    Expression(String),
 }
 
 #[derive(Clone, Debug, Default)]
@@ -169,42 +200,61 @@ fn split_overrides<S: AsRef<str>>(input: S) -> Vec<String> {
         .collect()
 }
 
-impl Default for DataSmart {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl DataSmart {
     pub fn new() -> DataSmart {
-        DataSmart {
-            ds: StableGraph::new(),
-            vars: FxHashMap::default(),
-            key_order: IndexSet::new(),
-            varflags: FxHashMap::default(),
-            override_registrations: FxHashMap::default(),
-            expansion_cache: RefCell::default(),
-            expanding_vars: RefCell::default(),
-            active_overrides: RefCell::new(None),
-            inside_compute_overrides: RefCell::new(()),
-        }
+        Self::default()
     }
 
     /// Copy the declarations into an independent datastore with empty caches.
     pub fn snapshot(&self) -> Self {
+        let state = Store {
+            ds: self.state.ds.clone(),
+            vars: self.state.vars.clone(),
+            key_order: self.state.key_order.clone(),
+            varflags: self.state.varflags.clone(),
+            override_registrations: self.state.override_registrations.clone(),
+            ..Store::default()
+        };
         Self {
-            ds: self.ds.clone(),
-            vars: self.vars.clone(),
-            key_order: self.key_order.clone(),
-            varflags: self.varflags.clone(),
-            override_registrations: self.override_registrations.clone(),
-            ..Self::new()
+            #[cfg(feature = "python")]
+            state: Rc::new(state),
+            #[cfg(not(feature = "python"))]
+            state,
         }
+    }
+
+    fn state_mut(&mut self) -> &mut Store {
+        #[cfg(feature = "python")]
+        return Rc::get_mut(&mut self.state).expect("Python datastore view still active");
+
+        #[cfg(not(feature = "python"))]
+        &mut self.state
+    }
+
+    #[cfg(feature = "python")]
+    pub(crate) fn python_read_handle(&self) -> Self {
+        Self {
+            state: Rc::clone(&self.state),
+        }
+    }
+
+    #[cfg(feature = "python")]
+    fn read_scope(&self) -> impl Drop + '_ {
+        let python = &self.state.python;
+        python.read_depth.set(python.read_depth.get() + 1);
+        guard((), |_| {
+            let depth = python.read_depth.get() - 1;
+            python.read_depth.set(depth);
+            if depth == 0 && python.volatile_overrides.replace(false) {
+                self.state.active_overrides.borrow_mut().take();
+            }
+        })
     }
 
     fn register_overrides(&mut self, key: &str) {
         for (parent, selector) in override_parents(key) {
             let variants = self
+                .state_mut()
                 .override_registrations
                 .entry(parent.to_owned())
                 .or_default();
@@ -220,9 +270,9 @@ impl DataSmart {
     }
 
     fn unregister_overrides(&mut self, key: &str) {
-        self.override_registrations.remove(key);
+        self.state_mut().override_registrations.remove(key);
         for (parent, selector) in override_parents(key) {
-            if let Some(registrations) = self.override_registrations.get_mut(parent)
+            if let Some(registrations) = self.state_mut().override_registrations.get_mut(parent)
                 && let Some(index) = registrations.iter().position(|entry| {
                     entry.key == key
                         && entry
@@ -239,8 +289,9 @@ impl DataSmart {
     }
 
     fn invalidate(&mut self, key: Dependency<'_>) {
-        if self.expansion_cache.get_mut().invalidate(key) {
-            *self.active_overrides.get_mut() = None;
+        let state = self.state_mut();
+        if state.expansion_cache.get_mut().invalidate(key) {
+            *state.active_overrides.get_mut() = None;
         }
     }
 
@@ -250,9 +301,9 @@ impl DataSmart {
         cacheable: bool,
         read: impl FnOnce() -> DataSmartResult<Option<Value>>,
     ) -> DataSmartResult<Option<Value>> {
-        let mut cache = self.expansion_cache.borrow_mut();
+        let mut cache = self.state.expansion_cache.borrow_mut();
         cache.observe(key);
-        if !cacheable || self.inside_compute_overrides.try_borrow().is_err() {
+        if !cacheable || self.state.inside_compute_overrides.try_borrow().is_err() {
             drop(cache);
             return read();
         }
@@ -263,8 +314,21 @@ impl DataSmart {
         }
         drop(cache);
 
+        #[cfg(feature = "python")]
+        let expansions = self.state.python.expansions.get();
         let value = self.observe_dependencies(node, read)?;
-        self.expansion_cache.borrow_mut().store(node, value.clone());
+        #[cfg(feature = "python")]
+        // A Python expression may depend on state outside the datastore.
+        if self.state.python.expansions.get() != expansions
+            || self.state.python.volatile_overrides.get()
+        {
+            return Ok(value);
+        }
+
+        self.state
+            .expansion_cache
+            .borrow_mut()
+            .store(node, value.clone());
         Ok(value)
     }
 
@@ -273,8 +337,8 @@ impl DataSmart {
         node: NodeIndex,
         evaluate: impl FnOnce() -> DataSmartResult<T>,
     ) -> DataSmartResult<T> {
-        self.expansion_cache.borrow_mut().begin(node);
-        let observation = guard(&self.expansion_cache, |cache| {
+        self.state.expansion_cache.borrow_mut().begin(node);
+        let observation = guard(&self.state.expansion_cache, |cache| {
             cache.borrow_mut().finish(false);
         });
         let result = evaluate()?;
@@ -286,7 +350,7 @@ impl DataSmart {
 
     pub fn dump<P: AsRef<Path>>(&self, path: P) {
         let mut f = File::create(path).unwrap();
-        let output = format!("{:?}", Dot::with_config(&self.ds, &[]));
+        let output = format!("{:?}", Dot::with_config(&self.state.ds, &[]));
         f.write_all(output.as_bytes()).unwrap();
     }
 
@@ -309,7 +373,7 @@ impl DataSmart {
             });
         };
 
-        let value = self.expand(text.as_str())?;
+        let value = self.expand_named(text, Some((var, None)))?;
         if value.is_empty() || pending_removals.is_empty() {
             return Ok(ExpandedValue {
                 value: Value::Text(value),
@@ -322,7 +386,10 @@ impl DataSmart {
             let text = expression
                 .as_str()
                 .ok_or_else(|| expression.expected_text(format!("{var}:remove")))?;
-            for word in self.expand(text)?.split_whitespace() {
+            for word in self
+                .expand_named(text, Some((var, None)))?
+                .split_whitespace()
+            {
                 removals_by_word
                     .entry(word.to_owned())
                     .or_insert_with(Vec::new)
@@ -380,14 +447,15 @@ impl DataSmart {
         let assignment_key = stmt_node.lhs.assignment_key();
         self.register_overrides(&assignment_key);
         let base = stmt_node.lhs.var_base.clone();
+        let state = self.state_mut();
 
         // Lookup variable base (stem) and create if it doesn't exist
-        let var_index = *self
+        let var_index = *state
             .vars
             .entry(base.to_string())
-            .or_insert_with(|| self.ds.add_node(Variable::new(base)));
+            .or_insert_with(|| state.ds.add_node(Variable::new(base)));
 
-        let statements = &mut self.ds[var_index].statements;
+        let statements = &mut state.ds[var_index].statements;
         if runtime_assignment {
             statements.retain(|stmt| {
                 stmt.lhs.scope != stmt_node.lhs.scope
@@ -402,28 +470,36 @@ impl DataSmart {
 
         statements.push(stmt_node);
         self.invalidate(Dependency::Variable(&assignment_key));
-        self.key_order.insert(assignment_key);
+        self.state_mut().key_order.insert(assignment_key);
 
         Ok(Some(var_index))
     }
 
     fn clear_runtime_overrides(&mut self, key: &str) -> DataSmartResult<()> {
-        let Some(registrations) = self.override_registrations.get(key) else {
+        let Some(registrations) = self.state.override_registrations.get(key) else {
             return Ok(());
         };
 
-        self.compute_overrides()?;
-        let active = self.active_overrides.get_mut().as_ref();
-        let variants = registrations
-            .iter()
-            .filter(|entry| active.is_some_and(|active| entry.is_active(active)))
-            .map(|entry| entry.key.clone())
-            .collect_vec();
+        let variants = {
+            #[cfg(feature = "python")]
+            let _scope = self.read_scope();
+            self.compute_overrides()?;
+            let active = self.state.active_overrides.borrow();
+            registrations
+                .iter()
+                .filter(|entry| {
+                    active
+                        .as_ref()
+                        .is_some_and(|active| entry.is_active(active))
+                })
+                .map(|entry| entry.key.clone())
+                .collect_vec()
+        };
 
         for variant in variants {
             self.del_var(variant)?;
         }
-        self.override_registrations.remove(key);
+        self.state_mut().override_registrations.remove(key);
         Ok(())
     }
 
@@ -464,8 +540,10 @@ impl DataSmart {
     }
 
     fn var_flag_mut(&mut self, var: &str, flag: &str) -> &mut VarFlag {
-        self.key_order.insert(var.to_owned());
-        self.varflags
+        let state = self.state_mut();
+        state.key_order.insert(var.to_owned());
+        state
+            .varflags
             .entry(var.to_owned())
             .or_default()
             .entry(flag.to_owned())
@@ -486,7 +564,9 @@ impl DataSmart {
             .transpose()?)
     }
 
-    /// Read an ordinary flag on the exact variable key, optionally expanding its text.
+    /// Read a flag on the exact variable key, optionally expanding its text.
+    ///
+    /// Reading `_content` uses the variable's normal override selection instead.
     pub fn get_var_flag_value(
         &self,
         var: &str,
@@ -494,22 +574,35 @@ impl DataSmart {
         expand: bool,
         no_weak_default: bool,
     ) -> DataSmartResult<Option<Value>> {
-        // TODO: For BitBake API compatibility, delegate `_content` reads to `get_var`.
+        if flag == "_content" {
+            return self.get_var_value(var, false, expand, no_weak_default);
+        }
+
+        #[cfg(feature = "python")]
+        let _scope = self.read_scope();
         self.cached_read(
             Dependency::VarFlag(var, flag),
             expand && !no_weak_default,
             || {
-                let Some(flag) = self.varflags.get(var).and_then(|flags| flags.get(flag)) else {
+                let Some(stored) = self
+                    .state
+                    .varflags
+                    .get(var)
+                    .and_then(|flags| flags.get(flag))
+                else {
                     return Ok(None);
                 };
 
-                let weak_default = flag.weak_default.as_ref().filter(|_| !no_weak_default);
-                let Some(value) = flag.value.as_ref().or(weak_default) else {
+                let weak_default = stored.weak_default.as_ref().filter(|_| !no_weak_default);
+                let Some(value) = stored.value.as_ref().or(weak_default) else {
                     return Ok(None);
                 };
 
                 if expand && let Value::Text(text) = value {
-                    return self.expand(text.as_str()).map(Value::Text).map(Some);
+                    return self
+                        .expand_named(text, Some((var, Some(flag))))
+                        .map(Value::Text)
+                        .map(Some);
                 }
 
                 Ok(Some(value.clone()))
@@ -517,21 +610,51 @@ impl DataSmart {
         )
     }
 
+    #[cfg(feature = "python")]
+    pub(crate) fn get_var_flags(
+        &self,
+        var: &str,
+        expand: Option<&HashSet<String>>,
+        internal: bool,
+    ) -> DataSmartResult<HashMap<String, Value>> {
+        let _scope = self.read_scope();
+        let mut result = HashMap::new();
+        let expand_flag = |flag: &str| expand.is_some_and(|flags| flags.contains(flag));
+        if let Some(flags) = self.state.varflags.get(var) {
+            for flag in flags.keys() {
+                if flag == "_content" || (!internal && flag.starts_with(['_', ':'])) {
+                    continue;
+                }
+                if let Some(value) = self.get_var_flag_value(var, flag, expand_flag(flag), false)? {
+                    result.insert(flag.clone(), value);
+                }
+            }
+        }
+
+        if internal
+            && let Some(value) = self.get_var_value(var, true, expand_flag("_content"), true)?
+        {
+            result.insert("_content".to_owned(), value);
+        }
+        Ok(result)
+    }
+
     /// Delete an explicitly set flag and its weak default, if any.
     pub fn del_var_flag(&mut self, var: &str, flag: &str) {
-        if let Some(flags) = self.varflags.get_mut(var)
+        let varflags = &mut self.state_mut().varflags;
+        if let Some(flags) = varflags.get_mut(var)
             && flags.get(flag).is_some_and(|flag| flag.value.is_some())
         {
             flags.remove(flag);
             if flags.is_empty() {
-                self.varflags.remove(var);
+                varflags.remove(var);
             }
             self.invalidate(Dependency::VarFlag(var, flag));
         }
     }
 
     fn remove_var_flags(&mut self, var: &str) {
-        if let Some(flags) = self.varflags.remove(var) {
+        if let Some(flags) = self.state_mut().varflags.remove(var) {
             for flag in flags.keys() {
                 self.invalidate(Dependency::VarFlag(var, flag));
             }
@@ -540,7 +663,17 @@ impl DataSmart {
 
     #[tracing::instrument(skip(self), ret)]
     pub fn expand<S: AsRef<str> + Debug>(&self, value: S) -> DataSmartResult<String> {
-        let mut value = value.as_ref().to_owned();
+        self.expand_named(value.as_ref(), None)
+    }
+
+    pub(crate) fn expand_named(
+        &self,
+        value: &str,
+        _name: Option<(&str, Option<&str>)>,
+    ) -> DataSmartResult<String> {
+        #[cfg(feature = "python")]
+        let _scope = self.read_scope();
+        let mut value = value.to_owned();
 
         while value.contains("${") {
             let new_value = replace_all(
@@ -551,6 +684,7 @@ impl DataSmart {
                     let referenced_var = &match_str[2..match_str.len() - 1];
 
                     if !self
+                        .state
                         .expanding_vars
                         .borrow_mut()
                         .insert(referenced_var.to_owned())
@@ -562,12 +696,35 @@ impl DataSmart {
                     }
 
                     defer! {
-                        self.expanding_vars.borrow_mut().remove(referenced_var);
+                        self.state.expanding_vars.borrow_mut().remove(referenced_var);
                     }
 
                     Ok(get_var!(self, referenced_var)?.unwrap_or_else(|| match_str.to_owned()))
                 },
             )?;
+
+            let new_value = if new_value.contains("${@") {
+                #[cfg(feature = "python")]
+                {
+                    PYTHON_EXPANSION_REGEX
+                        .replace_fallible(&new_value, |caps: &Captures| {
+                            self.expand_python(caps.get(0).unwrap().as_str(), _name)
+                        })?
+                        .into_owned()
+                }
+                #[cfg(not(feature = "python"))]
+                {
+                    if let Some(expression) = PYTHON_EXPANSION_REGEX.find(&new_value) {
+                        bail!(
+                            "built without Python support, but attempted to expand {}",
+                            expression.as_str()
+                        );
+                    }
+                    new_value
+                }
+            } else {
+                new_value
+            };
 
             if value == new_value {
                 break;
@@ -578,10 +735,57 @@ impl DataSmart {
         Ok(value)
     }
 
+    #[cfg(feature = "python")]
+    fn expand_python(
+        &self,
+        expression: &str,
+        name: Option<(&str, Option<&str>)>,
+    ) -> DataSmartResult<String> {
+        if VAR_EXPANSION_REGEX.is_match(expression) {
+            return Ok(expression.to_owned());
+        }
+
+        let target = match name {
+            Some((var, Some(flag))) => PythonExpansion::Flag(var.to_owned(), flag.to_owned()),
+            Some((var, None)) => PythonExpansion::Variable(var.to_owned()),
+            None => PythonExpansion::Expression(expression.to_owned()),
+        };
+        let python = &self.state.python;
+        {
+            let mut active = python.active.borrow_mut();
+            if active.contains(&target) {
+                return Err(DataSmartError::RecursiveReferenceError {
+                    var: name.map_or(expression, |(var, _)| var).to_owned(),
+                }
+                .into());
+            }
+            active.push(target);
+        }
+        defer! {
+            python.active.borrow_mut().pop();
+        }
+        python
+            .expansions
+            .set(python.expansions.get().wrapping_add(1));
+        crate::python::eval_inline(self, expression)
+    }
+
+    /// Check whether the expanded variable contains every requested whitespace-separated word.
+    pub fn contains_words(&self, var: &str, words: &str) -> DataSmartResult<bool> {
+        let Some(value) = self.get_var(var, false, true, false)? else {
+            return Ok(false);
+        };
+
+        let available: HashSet<_> = value.split_whitespace().collect();
+        Ok(words
+            .split_whitespace()
+            .all(|word| available.contains(word)))
+    }
+
     #[tracing::instrument(skip(self), ret)]
     pub fn del_var<S: AsRef<str> + Debug>(&mut self, var: S) -> DataSmartResult<()> {
         let var = var.as_ref();
-        self.key_order.insert(var.to_owned());
+        self.state_mut().key_order.insert(var.to_owned());
         self.remove_var_flags(var);
 
         let parsed = parse_variable(var);
@@ -594,11 +798,11 @@ impl DataSmart {
         self.invalidate(Dependency::Variable(var));
         self.unregister_overrides(var);
 
-        let Some(var_index) = self.vars.get(&parsed.var_base).copied() else {
+        let Some(var_index) = self.state.vars.get(&parsed.var_base).copied() else {
             return Ok(());
         };
 
-        self.ds[var_index]
+        self.state_mut().ds[var_index]
             .statements
             .retain(|stmt| stmt.lhs.scope != parsed.scope);
 
@@ -627,7 +831,7 @@ impl DataSmart {
             return;
         }
 
-        let registrations = self.override_registrations.get(old).cloned();
+        let registrations = self.state.override_registrations.get(old).cloned();
         let moved_assignment = self.move_statements(old, new);
         if moved_assignment.is_none() && registrations.is_none() {
             return;
@@ -640,11 +844,13 @@ impl DataSmart {
         }
 
         if let Some(registrations) = registrations {
-            self.override_registrations
+            self.state_mut()
+                .override_registrations
                 .insert(new.to_owned(), Vec::new());
             for entry in registrations {
                 let destination = entry.key.replace(old, new);
-                self.override_registrations
+                self.state_mut()
+                    .override_registrations
                     .entry(new.to_owned())
                     .or_default()
                     .push(OverrideRegistration {
@@ -663,7 +869,7 @@ impl DataSmart {
         }
         self.unregister_overrides(old);
         self.remove_var_flags(old);
-        self.key_order.insert(old.to_owned());
+        self.state_mut().key_order.insert(old.to_owned());
     }
 
     // Return whether the moved statements included an assignment to the exact source key.
@@ -679,9 +885,10 @@ impl DataSmart {
         let old_base = &old_parsed.var_base;
         let new_base = &new_parsed.var_base;
 
-        let old_var_index = *self.vars.get(old_base)?;
+        let state = self.state_mut();
+        let old_var_index = *state.vars.get(old_base)?;
 
-        let old_statements = &mut self.ds[old_var_index].statements;
+        let old_statements = &mut state.ds[old_var_index].statements;
         let mut moved_assignment = false;
         let statements_to_move: Vec<_> = old_statements
             .extract_if(.., |stmt| stmt.lhs.scope == old_parsed.scope)
@@ -706,15 +913,15 @@ impl DataSmart {
 
         let old_is_empty = old_statements.is_empty();
 
-        let new_var_index = match self.vars.get(new_base) {
+        let new_var_index = match state.vars.get(new_base) {
             Some(&idx) => idx,
             None => {
-                let new_node = self.ds.add_node(Variable::new(new_base.clone()));
-                self.vars.insert(new_base.clone(), new_node);
+                let new_node = state.ds.add_node(Variable::new(new_base.clone()));
+                state.vars.insert(new_base.clone(), new_node);
                 new_node
             }
         };
-        let destination = self.ds.node_weight_mut(new_var_index).unwrap();
+        let destination = state.ds.node_weight_mut(new_var_index).unwrap();
         if moved_assignment && matches!(new_parsed.kind, Assignment) {
             destination.statements.retain(|stmt| {
                 !matches!(stmt.lhs.kind, Assignment) || stmt.lhs.scope != new_parsed.scope
@@ -723,8 +930,8 @@ impl DataSmart {
         destination.statements.extend(statements_to_move);
 
         if old_var_index != new_var_index && old_is_empty {
-            self.vars.remove(old_base);
-            self.ds.remove_node(old_var_index);
+            state.vars.remove(old_base);
+            state.ds.remove_node(old_var_index);
         }
 
         // A destination like TEST:append writes to TEST.
@@ -732,7 +939,7 @@ impl DataSmart {
         if destination_key != new {
             self.invalidate(Dependency::Variable(&destination_key));
         }
-        self.key_order.insert(destination_key);
+        self.state_mut().key_order.insert(destination_key);
 
         Some(moved_assignment)
     }
@@ -744,8 +951,8 @@ impl DataSmart {
         let value = self.get_var_value(variable, false, false, false)?;
 
         // Runtime writes preserve the positions of all keys present at entry.
-        for index in 0..self.key_order.len() {
-            let key = &self.key_order[index];
+        for index in 0..self.state.key_order.len() {
+            let key = &self.state.key_order[index];
             let Some(Value::Text(referrer)) = self.get_var_value(key, false, false, false)? else {
                 continue;
             };
@@ -787,7 +994,7 @@ impl DataSmart {
         }
 
         // Sanity check: did we actually expand everything?
-        for var in self.ds.node_weights() {
+        for var in self.state.ds.node_weights() {
             for stmt in &var.statements {
                 let o = stmt.lhs.override_string();
                 if !o.is_empty() {
@@ -800,26 +1007,29 @@ impl DataSmart {
     }
 
     fn compute_overrides(&self) -> DataSmartResult<()> {
-        let Ok(_computing) = self.inside_compute_overrides.try_borrow_mut() else {
+        let Ok(_computing) = self.state.inside_compute_overrides.try_borrow_mut() else {
             return Ok(());
         };
-        if self.active_overrides.borrow().is_some() {
+        if self.state.active_overrides.borrow().is_some() {
             return Ok(());
         }
 
         // The lookup that triggered this calculation can already be inside an expansion.
-        let caller_references = self.expanding_vars.take();
+        let caller_references = self.state.expanding_vars.take();
         defer! {
-            self.expanding_vars.replace(caller_references);
+            self.state.expanding_vars.replace(caller_references);
         }
 
         let override_node = self
+            .state
             .expansion_cache
             .borrow_mut()
             .node(Dependency::ActiveOverrides);
+        #[cfg(feature = "python")]
+        let expansions = self.state.python.expansions.get();
         self.observe_dependencies(override_node, || {
             // A failed expansion must not leave a provisional override set cached.
-            let pending = guard(&self.active_overrides, |active| {
+            let pending = guard(&self.state.active_overrides, |active| {
                 active.borrow_mut().take();
             });
 
@@ -833,7 +1043,7 @@ impl DataSmart {
                 let next = split_filter_empty(overrides, ":")
                     .map(String::from)
                     .collect();
-                let mut active = self.active_overrides.borrow_mut();
+                let mut active = self.state.active_overrides.borrow_mut();
                 if active.as_ref() == Some(&next) {
                     break;
                 }
@@ -841,7 +1051,13 @@ impl DataSmart {
             }
             ScopeGuard::into_inner(pending);
             Ok(())
-        })
+        })?;
+        #[cfg(feature = "python")]
+        self.state
+            .python
+            .volatile_overrides
+            .set(self.state.python.expansions.get() != expansions);
+        Ok(())
     }
 
     /// Read a variable as text, optionally expanding it.
@@ -869,6 +1085,8 @@ impl DataSmart {
         no_weak_default: bool,
     ) -> DataSmartResult<Option<Value>> {
         let var = var.as_ref();
+        #[cfg(feature = "python")]
+        let _scope = self.read_scope();
         self.cached_read(
             Dependency::Variable(var),
             expand && !parsing && !no_weak_default,
@@ -901,8 +1119,12 @@ impl DataSmart {
             return Ok(None);
         }
 
-        let variable = self.vars.get(&parsed.var_base).map(|idx| &self.ds[*idx]);
-        let registrations = self.override_registrations.get(var);
+        let variable = self
+            .state
+            .vars
+            .get(&parsed.var_base)
+            .map(|idx| &self.state.ds[*idx]);
+        let registrations = self.state.override_registrations.get(var);
         if variable.is_none() && registrations.is_none() {
             return Ok(None);
         }
@@ -918,23 +1140,26 @@ impl DataSmart {
                 }));
 
         if uses_overrides {
-            self.expansion_cache
+            self.state
+                .expansion_cache
                 .borrow_mut()
                 .observe(Dependency::ActiveOverrides);
             self.compute_overrides()?;
         }
-        let override_state = self.active_overrides.borrow();
+        let override_state = self.state.active_overrides.borrow();
         let empty_overrides = IndexSet::new();
         let override_state = override_state.as_ref().unwrap_or(&empty_overrides);
 
         let override_value = if let Some(registrations) = registrations.filter(|_| !parsing)
             && let Some(target) = select_override(registrations, override_state)
         {
-            self.expansion_cache
+            self.state
+                .expansion_cache
                 .borrow_mut()
                 .observe(Dependency::Variable(target));
             // Resolve the selected key with its own overrides and weak default.
             self.resolve_var(target, false, false)?
+                .map(|value| (target, value))
         } else {
             None
         };
@@ -956,9 +1181,10 @@ impl DataSmart {
 
         tracing::trace!(var, ?operations, "Selected variable operations");
 
-        let (mut value, mut pending_removals) = if let Some(selected) = override_value {
+        let (mut value, mut pending_removals) = if let Some((target, selected)) = override_value {
             // Carry only expressions that removed a word from the selected variant.
-            let expanded = self.expand_resolved(var, &selected.value, selected.pending_removals)?;
+            let expanded =
+                self.expand_resolved(target, &selected.value, selected.pending_removals)?;
             (Some(selected.value), expanded.matched_removals)
         } else {
             (None, HashSet::new())
@@ -1041,28 +1267,29 @@ impl DataSmart {
     }
 
     pub fn get_all_keys(&self) -> DataSmartResult<Vec<String>> {
+        #[cfg(feature = "python")]
+        let _scope = self.read_scope();
         self.compute_overrides()?;
 
-        let override_state = RefCell::borrow(&self.active_overrides);
+        let override_state = RefCell::borrow(&self.state.active_overrides);
         let mut keys: HashSet<_> = self
+            .state
             .ds
             .node_weights()
             .flat_map(|variable| &variable.statements)
             .map(|stmt| stmt.lhs.assignment_key())
-            .chain(self.varflags.keys().cloned())
+            .chain(self.state.varflags.keys().cloned())
             .collect();
 
         if let Some(active_overrides) = override_state.as_ref() {
-            keys.extend(
-                self.override_registrations
-                    .iter()
-                    .filter_map(|(key, registrations)| {
-                        registrations
-                            .iter()
-                            .any(|entry| entry.is_active(active_overrides))
-                            .then(|| key.clone())
-                    }),
-            );
+            keys.extend(self.state.override_registrations.iter().filter_map(
+                |(key, registrations)| {
+                    registrations
+                        .iter()
+                        .any(|entry| entry.is_active(active_overrides))
+                        .then(|| key.clone())
+                },
+            ));
         }
 
         Ok(keys.into_iter().sorted().collect_vec())

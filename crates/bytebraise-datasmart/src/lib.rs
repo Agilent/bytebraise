@@ -98,6 +98,8 @@ pub mod keys_iter;
 pub mod macros;
 pub(crate) mod nodes;
 pub mod petgraph2;
+#[cfg(feature = "python")]
+pub mod python;
 mod tests;
 mod value;
 pub mod variable_operation;
