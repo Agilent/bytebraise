@@ -1,9 +1,40 @@
 use super::{DataSmart, Dependency};
+use crate::Value;
 use crate::{errors::DataSmartError, evaluate::eval, macros::get_var};
 
-fn cached(data: &DataSmart, key: Dependency<'_>) -> Option<Option<String>> {
+fn cached(data: &DataSmart, key: Dependency<'_>) -> Option<Option<Value>> {
     let cache = data.expansion_cache.borrow();
     cache.value(cache.index(key)?).cloned()
+}
+
+#[test]
+fn a_dependency_can_change_between_text_and_a_scalar() {
+    let mut d = eval(
+        r#"
+SOURCE = "first"
+REFERRER = "${SOURCE}"
+"#,
+    );
+    let referrer = Dependency::Variable("REFERRER");
+
+    assert_eq!(get_var!(&d, "REFERRER").unwrap().as_deref(), Some("first"));
+    assert_eq!(cached(&d, referrer), Some(Some("first".into())));
+
+    d.set_var_value("SOURCE", Value::Integer(1), false).unwrap();
+    assert_eq!(cached(&d, referrer), None);
+    let error = get_var!(&d, "REFERRER").unwrap_err();
+    assert!(matches!(
+        error.downcast_ref::<DataSmartError>(),
+        Some(DataSmartError::ExpectedText { key, actual: "integer" }) if key == "SOURCE"
+    ));
+    assert_eq!(cached(&d, referrer), None);
+    assert_eq!(
+        cached(&d, Dependency::Variable("SOURCE")),
+        Some(Some(Value::Integer(1)))
+    );
+
+    d.set_var("SOURCE", "second", false).unwrap();
+    assert_eq!(get_var!(&d, "REFERRER").unwrap().as_deref(), Some("second"));
 }
 
 #[test]

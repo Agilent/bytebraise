@@ -1,3 +1,4 @@
+use crate::Value;
 use crate::errors::DataSmartResult;
 use crate::petgraph2::DataSmart;
 use crate::variable_operation::NormalOperator;
@@ -75,7 +76,12 @@ fn evaluate_flag_assignment(
     operator: SyntaxKind,
     rhs: String,
 ) -> DataSmartResult<()> {
-    let explicit_value = || data.get_var_flag(key, flag, false, true);
+    let explicit_value = || data.get_var_flag_value(key, flag, false, true);
+    let explicit_text = || -> DataSmartResult<String> {
+        Ok(explicit_value()?
+            .map(Value::into_metadata_text)
+            .unwrap_or_default())
+    };
 
     let value = match operator {
         SyntaxKind::Equals => rhs,
@@ -89,10 +95,10 @@ fn evaluate_flag_assignment(
             }
             rhs
         }
-        SyntaxKind::PlusEquals => format!("{} {rhs}", explicit_value()?.unwrap_or_default()),
-        SyntaxKind::EqualsPlus => format!("{rhs} {}", explicit_value()?.unwrap_or_default()),
-        SyntaxKind::DotEquals => format!("{}{rhs}", explicit_value()?.unwrap_or_default()),
-        SyntaxKind::EqualsDot => format!("{rhs}{}", explicit_value()?.unwrap_or_default()),
+        SyntaxKind::PlusEquals => format!("{} {rhs}", explicit_text()?),
+        SyntaxKind::EqualsPlus => format!("{rhs} {}", explicit_text()?),
+        SyntaxKind::DotEquals => format!("{}{rhs}", explicit_text()?),
+        SyntaxKind::EqualsDot => format!("{rhs}{}", explicit_text()?),
         SyntaxKind::ColonEquals => data.expand(rhs)?,
         _ => unreachable!(),
     };

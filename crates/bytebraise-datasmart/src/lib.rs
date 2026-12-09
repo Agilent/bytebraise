@@ -99,5 +99,8 @@ pub mod macros;
 pub(crate) mod nodes;
 pub mod petgraph2;
 mod tests;
+mod value;
 pub mod variable_operation;
 mod variable_parser;
+
+pub use value::Value;

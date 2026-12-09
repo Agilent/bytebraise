@@ -8,6 +8,9 @@ pub enum DataSmartError {
     #[error("Unable to convert")]
     DataConversionError,
 
+    #[error("Expected text for {key}, found {actual}")]
+    ExpectedText { key: String, actual: &'static str },
+
     #[error("Attempt to use ? operator on None")]
     UnwrapNoneError,
 

@@ -1,3 +1,4 @@
+use crate::Value;
 use crate::variable_operation::{NormalOperator, Operator, OverrideOperator};
 use crate::variable_parser::VariableExpressionKind::{Assignment, OverrideOperation};
 use indexmap::IndexSet;
@@ -20,7 +21,7 @@ pub(crate) struct StatementNode2 {
     pub(crate) lhs: VariableExpression,
     pub(crate) operator: NormalOperator,
     /// Value to apply after accounting for combined operators.
-    pub(crate) rhs: String,
+    pub(crate) rhs: Value,
 }
 
 impl StatementNode2 {
@@ -131,7 +132,7 @@ pub(crate) fn parse_variable<V: AsRef<str>>(var: V) -> VariableExpression {
 pub(crate) fn parse_statement<V: AsRef<str>>(
     var: V,
     normal_operator: NormalOperator,
-    value: String,
+    value: Value,
 ) -> Option<StatementNode2> {
     let variable_expression = parse_variable(var);
 
@@ -141,8 +142,8 @@ pub(crate) fn parse_statement<V: AsRef<str>>(
     } = variable_expression.kind
     {
         // TODO: BitBake gives a warning when mixing these operators
-        match normal_operator {
-            NormalOperator::WeakDefault => {
+        match (normal_operator, value) {
+            (NormalOperator::WeakDefault, _) => {
                 // In BitBake, remove, append, prepend are implemented as varflags. However, ??=
                 // is implemented with the _defaultval varflag. So using ??= causes assignment
                 // to the '_defaultval' varflag of the var name, e.g. TEST:remove. This is not
@@ -150,13 +151,17 @@ pub(crate) fn parse_statement<V: AsRef<str>>(
                 return None;
             }
             // The remove operator splits its operands on whitespace.
-            NormalOperator::PlusEqual if override_operator != OverrideOperator::Remove => {
-                format!(" {value}")
+            (NormalOperator::PlusEqual, Value::Text(text))
+                if override_operator != OverrideOperator::Remove =>
+            {
+                Value::Text(format!(" {text}"))
             }
-            NormalOperator::EqualPlus if override_operator != OverrideOperator::Remove => {
-                format!("{value} ")
+            (NormalOperator::EqualPlus, Value::Text(text))
+                if override_operator != OverrideOperator::Remove =>
+            {
+                Value::Text(format!("{text} "))
             }
-            _ => value,
+            (_, value) => value,
         }
     } else {
         value

@@ -6,11 +6,11 @@ Implemented:
     - expandKeys/expandVarref
     - overrides
     - operators
-    - string varflags
+    - scalar variables and varflags
     - expansion caching
 
 Major todos:
-    - Non-string data - this should print 3:
+    - Non-string containers and native operations - this should print 3:
         python() {
             d.setVar("TEST2", 1)
             d.setVar("TEST2:append", 2)
@@ -19,6 +19,7 @@ Major todos:
     - Variable history
 */
 
+use crate::Value;
 use crate::errors::{DataSmartError, DataSmartResult};
 use crate::expansion_cache::{Dependency, ExpansionCache};
 use crate::keys_iter::KeysIter;
@@ -76,8 +77,8 @@ pub struct DataSmart {
 
 #[derive(Debug, Default)]
 struct VarFlag {
-    value: Option<String>,
-    weak_default: Option<String>,
+    value: Option<Value>,
+    weak_default: Option<Value>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -95,13 +96,13 @@ impl OverrideRegistration {
 }
 
 struct ResolvedValue<'a> {
-    value: String,
-    pending_removals: HashSet<&'a str>,
+    value: Value,
+    pending_removals: HashSet<&'a Value>,
 }
 
 struct ExpandedValue<'a> {
-    value: String,
-    matched_removals: HashSet<&'a str>,
+    value: Value,
+    matched_removals: HashSet<&'a Value>,
 }
 
 fn override_parents(key: &str) -> impl Iterator<Item = (&str, &str)> {
@@ -235,8 +236,8 @@ impl DataSmart {
         &self,
         key: Dependency<'_>,
         cacheable: bool,
-        read: impl FnOnce() -> DataSmartResult<Option<String>>,
-    ) -> DataSmartResult<Option<String>> {
+        read: impl FnOnce() -> DataSmartResult<Option<Value>>,
+    ) -> DataSmartResult<Option<Value>> {
         let mut cache = self.expansion_cache.borrow_mut();
         cache.observe(key);
         if !cacheable || self.inside_compute_overrides.try_borrow().is_err() {
@@ -279,20 +280,37 @@ impl DataSmart {
 
     fn expand_resolved<'a>(
         &self,
-        value: &str,
-        pending_removals: HashSet<&'a str>,
+        var: &str,
+        value: &Value,
+        pending_removals: HashSet<&'a Value>,
     ) -> DataSmartResult<ExpandedValue<'a>> {
-        let value = self.expand(value)?;
+        let Value::Text(text) = value else {
+            if !pending_removals.is_empty()
+                && !matches!(value, Value::Bool(false) | Value::Integer(0))
+            {
+                return Err(value.expected_text(format!("{var}:remove")).into());
+            }
+
+            return Ok(ExpandedValue {
+                value: value.clone(),
+                matched_removals: HashSet::new(),
+            });
+        };
+
+        let value = self.expand(text.as_str())?;
         if value.is_empty() || pending_removals.is_empty() {
             return Ok(ExpandedValue {
-                value,
+                value: Value::Text(value),
                 matched_removals: HashSet::new(),
             });
         }
 
         let mut removals_by_word = HashMap::new();
         for expression in pending_removals {
-            for word in self.expand(expression)?.split_whitespace() {
+            let text = expression
+                .as_str()
+                .ok_or_else(|| expression.expected_text(format!("{var}:remove")))?;
+            for word in self.expand(text)?.split_whitespace() {
                 removals_by_word
                     .entry(word.to_owned())
                     .or_insert_with(Vec::new)
@@ -313,12 +331,11 @@ impl DataSmart {
             })
             .collect();
         Ok(ExpandedValue {
-            value,
+            value: Value::Text(value),
             matched_removals,
         })
     }
 
-    #[tracing::instrument(skip(self), ret)]
     pub(crate) fn set_var_ex<T: Into<String> + Debug, S: Into<String> + Debug>(
         &mut self,
         var: T,
@@ -326,9 +343,20 @@ impl DataSmart {
         parsing: bool,
         normal_operator: NormalOperator,
     ) -> DataSmartResult<Option<NodeIndex<DefaultIx>>> {
+        self.set_var_value_ex(var, Value::Text(value.into()), parsing, normal_operator)
+    }
+
+    #[tracing::instrument(skip(self), ret)]
+    fn set_var_value_ex<T: Into<String> + Debug>(
+        &mut self,
+        var: T,
+        value: Value,
+        parsing: bool,
+        normal_operator: NormalOperator,
+    ) -> DataSmartResult<Option<NodeIndex<DefaultIx>>> {
         let var = var.into();
 
-        let Some(stmt_node) = parse_statement(&var, normal_operator, value.into()) else {
+        let Some(stmt_node) = parse_statement(&var, normal_operator, value) else {
             return Ok(None);
         };
         let runtime_assignment =
@@ -394,17 +422,32 @@ impl DataSmart {
         value: S,
         parsing: bool,
     ) -> DataSmartResult<Option<NodeIndex<DefaultIx>>> {
-        self.set_var_ex(var, value, parsing, NormalOperator::Assign)
+        self.set_var_value(var, Value::Text(value.into()), parsing)
+    }
+
+    /// Set a value using the same assignment and override rules as `set_var`.
+    pub fn set_var_value<T: Into<String> + Debug>(
+        &mut self,
+        var: T,
+        value: Value,
+        parsing: bool,
+    ) -> DataSmartResult<Option<NodeIndex<DefaultIx>>> {
+        self.set_var_value_ex(var, value, parsing, NormalOperator::Assign)
     }
 
     /// Set an ordinary string flag on the exact variable key.
     pub fn set_var_flag(&mut self, var: &str, flag: &str, value: impl Into<String>) {
-        self.var_flag_mut(var, flag).value = Some(value.into());
+        self.set_var_flag_value(var, flag, Value::Text(value.into()));
+    }
+
+    /// Set an ordinary flag on the exact variable key.
+    pub fn set_var_flag_value(&mut self, var: &str, flag: &str, value: Value) {
+        self.var_flag_mut(var, flag).value = Some(value);
         self.invalidate(Dependency::VarFlag(var, flag));
     }
 
     pub(crate) fn set_var_flag_weak_default(&mut self, var: &str, flag: &str, value: String) {
-        self.var_flag_mut(var, flag).weak_default = Some(value);
+        self.var_flag_mut(var, flag).weak_default = Some(Value::Text(value));
         self.invalidate(Dependency::VarFlag(var, flag));
     }
 
@@ -417,7 +460,7 @@ impl DataSmart {
             .or_default()
     }
 
-    /// Read an ordinary flag on the exact variable key, optionally expanding its value.
+    /// Read an ordinary flag as text, optionally expanding it.
     pub fn get_var_flag(
         &self,
         var: &str,
@@ -425,6 +468,20 @@ impl DataSmart {
         expand: bool,
         no_weak_default: bool,
     ) -> DataSmartResult<Option<String>> {
+        let value = self.get_var_flag_value(var, flag, expand, no_weak_default)?;
+        Ok(value
+            .map(|value| value.into_text(|| format!("{var}[{flag}]")))
+            .transpose()?)
+    }
+
+    /// Read an ordinary flag on the exact variable key, optionally expanding its text.
+    pub fn get_var_flag_value(
+        &self,
+        var: &str,
+        flag: &str,
+        expand: bool,
+        no_weak_default: bool,
+    ) -> DataSmartResult<Option<Value>> {
         // TODO: For BitBake API compatibility, delegate `_content` reads to `get_var`.
         self.cached_read(
             Dependency::VarFlag(var, flag),
@@ -434,16 +491,16 @@ impl DataSmart {
                     return Ok(None);
                 };
 
-                let weak_default = flag.weak_default.as_deref().filter(|_| !no_weak_default);
-                let Some(value) = flag.value.as_deref().or(weak_default) else {
+                let weak_default = flag.weak_default.as_ref().filter(|_| !no_weak_default);
+                let Some(value) = flag.value.as_ref().or(weak_default) else {
                     return Ok(None);
                 };
 
-                if expand {
-                    self.expand(value).map(Some)
-                } else {
-                    Ok(Some(value.to_owned()))
+                if expand && let Value::Text(text) = value {
+                    return self.expand(text.as_str()).map(Value::Text).map(Some);
                 }
+
+                Ok(Some(value.clone()))
             },
         )
     }
@@ -672,18 +729,21 @@ impl DataSmart {
     pub fn expand_varref<S: AsRef<str>>(&mut self, variable: S) -> DataSmartResult<()> {
         let variable = variable.as_ref();
         let reference = format!("${{{variable}}}");
-        let value = get_var!(self, variable, expand = false)?;
+        let value = self.get_var_value(variable, false, false, false)?;
 
         // Runtime writes preserve the positions of all keys present at entry.
         for index in 0..self.key_order.len() {
             let key = &self.key_order[index];
-            let Some(referrer) = get_var!(self, key, expand = false)? else {
+            let Some(Value::Text(referrer)) = self.get_var_value(key, false, false, false)? else {
                 continue;
             };
             if referrer.contains(&reference) {
-                let value = value.as_deref().with_context(|| {
-                    format!("cannot expand reference to unset variable {variable}")
-                })?;
+                let value = value
+                    .as_ref()
+                    .with_context(|| {
+                        format!("cannot expand reference to unset variable {variable}")
+                    })?
+                    .require_text(variable)?;
                 self.set_var(key.clone(), referrer.replace(&reference, value), false)?;
             }
         }
@@ -753,8 +813,12 @@ impl DataSmart {
 
             // Keep dependencies from every pass, including the inputs to the initial selection.
             for _ in 0..10 {
-                let overrides = get_var!(self, "OVERRIDES")?.unwrap_or_default();
-                let next = split_filter_empty(&overrides, ":")
+                let value = self.get_var_value("OVERRIDES", false, true, false)?;
+                let overrides = match value.as_ref() {
+                    None | Some(Value::Bool(false) | Value::Integer(0)) => "",
+                    Some(value) => value.require_text("OVERRIDES")?,
+                };
+                let next = split_filter_empty(overrides, ":")
                     .map(String::from)
                     .collect();
                 let mut active = self.active_overrides.borrow_mut();
@@ -768,7 +832,7 @@ impl DataSmart {
         })
     }
 
-    #[tracing::instrument(skip(self), ret)]
+    /// Read a variable as text, optionally expanding it.
     pub fn get_var<S: AsRef<str> + Debug>(
         &self,
         var: S,
@@ -776,6 +840,22 @@ impl DataSmart {
         expand: bool,
         no_weak_default: bool,
     ) -> DataSmartResult<Option<String>> {
+        let var = var.as_ref();
+        let value = self.get_var_value(var, parsing, expand, no_weak_default)?;
+        Ok(value
+            .map(|value| value.into_text(|| var.to_owned()))
+            .transpose()?)
+    }
+
+    /// Read a variable, optionally expanding its text.
+    #[tracing::instrument(skip(self), ret)]
+    pub fn get_var_value<S: AsRef<str> + Debug>(
+        &self,
+        var: S,
+        parsing: bool,
+        expand: bool,
+        no_weak_default: bool,
+    ) -> DataSmartResult<Option<Value>> {
         let var = var.as_ref();
         self.cached_read(
             Dependency::Variable(var),
@@ -786,7 +866,7 @@ impl DataSmart {
                 };
 
                 if expand {
-                    self.expand_resolved(&resolved.value, resolved.pending_removals)
+                    self.expand_resolved(var, &resolved.value, resolved.pending_removals)
                         .map(|expanded| Some(expanded.value))
                 } else {
                     Ok(Some(resolved.value))
@@ -866,7 +946,7 @@ impl DataSmart {
 
         let (mut value, mut pending_removals) = if let Some(selected) = override_value {
             // Carry only expressions that removed a word from the selected variant.
-            let expanded = self.expand_resolved(&selected.value, selected.pending_removals)?;
+            let expanded = self.expand_resolved(var, &selected.value, selected.pending_removals)?;
             (Some(selected.value), expanded.matched_removals)
         } else {
             (None, HashSet::new())
@@ -886,17 +966,29 @@ impl DataSmart {
                             weak_default = Some(rhs);
                         }
                     }
-                    NormalOperator::DotEqual => value.get_or_insert_default().push_str(rhs),
-                    NormalOperator::EqualDot => {
-                        value = Some(format!("{rhs}{}", value.as_deref().unwrap_or_default()));
+                    NormalOperator::DotEqual | NormalOperator::PlusEqual => {
+                        let mut text = value
+                            .take()
+                            .map(Value::into_metadata_text)
+                            .unwrap_or_default();
+                        if normal_operator == NormalOperator::PlusEqual {
+                            text.push(' ');
+                        }
+                        text.push_str(rhs.require_text(var)?);
+                        value = Some(Value::Text(text));
                     }
-                    NormalOperator::PlusEqual => {
-                        let value = value.get_or_insert_default();
-                        value.push(' ');
-                        value.push_str(rhs);
-                    }
-                    NormalOperator::EqualPlus => {
-                        value = Some(format!("{rhs} {}", value.as_deref().unwrap_or_default()));
+                    NormalOperator::EqualDot | NormalOperator::EqualPlus => {
+                        let rhs = rhs.require_text(var)?;
+                        let separator = if normal_operator == NormalOperator::EqualPlus {
+                            " "
+                        } else {
+                            ""
+                        };
+                        let text = value
+                            .take()
+                            .map(Value::into_metadata_text)
+                            .unwrap_or_default();
+                        value = Some(Value::Text(format!("{rhs}{separator}{text}")));
                     }
                 },
                 Operator::Override(override_operator) => {
@@ -907,11 +999,21 @@ impl DataSmart {
 
                     match override_operator {
                         OverrideOperator::Remove => {
-                            pending_removals.insert(rhs.as_str());
+                            pending_removals.insert(rhs);
                         }
-                        OverrideOperator::Append => value.get_or_insert_default().push_str(rhs),
-                        OverrideOperator::Prepend => {
-                            value.get_or_insert_default().insert_str(0, rhs)
+                        OverrideOperator::Append | OverrideOperator::Prepend => {
+                            let rhs = rhs.require_text(var)?;
+                            let mut text = value
+                                .take()
+                                .map(|value| value.into_text(|| var.to_owned()))
+                                .transpose()?
+                                .unwrap_or_default();
+                            if override_operator == OverrideOperator::Append {
+                                text.push_str(rhs);
+                            } else {
+                                text.insert_str(0, rhs);
+                            }
+                            value = Some(Value::Text(text));
                         }
                     }
                 }

@@ -1,3 +1,4 @@
+use crate::Value;
 use fxhash::{FxHashMap, FxHashSet};
 use petgraph::Direction::{Incoming, Outgoing};
 use petgraph::graph::NodeIndex;
@@ -19,7 +20,7 @@ struct Observation {
 #[derive(Debug)]
 pub(super) struct ExpansionCache {
     // An outer None is a cache miss. A cached None means the lookup found no value.
-    graph: StableDiGraph<Option<Option<String>>, ()>,
+    graph: StableDiGraph<Option<Option<Value>>, ()>,
     variables: FxHashMap<String, NodeIndex>,
     flags: FxHashMap<String, FxHashMap<String, NodeIndex>>,
     overrides: NodeIndex,
@@ -71,11 +72,11 @@ impl ExpansionCache {
         index
     }
 
-    pub(super) fn value(&self, node: NodeIndex) -> Option<&Option<String>> {
+    pub(super) fn value(&self, node: NodeIndex) -> Option<&Option<Value>> {
         self.graph[node].as_ref()
     }
 
-    pub(super) fn store(&mut self, node: NodeIndex, value: Option<String>) {
+    pub(super) fn store(&mut self, node: NodeIndex, value: Option<Value>) {
         self.graph[node] = Some(value);
     }
 
