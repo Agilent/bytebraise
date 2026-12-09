@@ -679,6 +679,7 @@ impl DataSmart {
                 Operator::Normal(NormalOperator::EqualPlus) => {
                     RetValue::Eager(format!("{} ", start.rhs))
                 }
+                Operator::Override(OverrideOperator::Remove) => return None,
                 _ => RetValue::Eager(start.rhs.clone()),
             }
         };

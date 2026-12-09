@@ -156,9 +156,9 @@ OVERRIDES = "foo"
 #[test]
 fn rename_to_operation_treats_trailing_scope_as_filter() {
     for (operator, value, inactive, active) in [
-        ("append", " three", "one two", "one two three"),
-        ("prepend", "zero ", "one two", "zero one two"),
-        ("remove", "two", "one two", "one "),
+        ("append", " three", Some("one two"), Some("one two three")),
+        ("prepend", "zero ", Some("one two"), Some("zero one two")),
+        ("remove", "two", None, None),
     ] {
         for (overrides, expected) in [("", inactive), ("b", active)] {
             let mut d = eval(format!(
@@ -171,7 +171,7 @@ OVERRIDES = "{overrides}"
 
             d.rename_var("TEST:a", format!("WAT:{operator}")).unwrap();
 
-            assert_eq!(get_var!(&d, "WAT").unwrap(), expected);
+            assert_eq!(get_var!(&d, "WAT").as_deref(), expected);
             // The descendant is filtered by global OVERRIDES; a direct variant lookup
             // must not activate it by treating b as an operation scope.
             assert_eq!(get_var!(&d, "WAT:b"), None);
