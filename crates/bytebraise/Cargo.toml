@@ -10,15 +10,15 @@ authors.workspace = true
 license.workspace = true
 
 [dependencies]
-anyhow = "1"
-regex = { version = "1" }
+anyhow = "1.0.105"
+regex = "1.13.2"
 
 bytebraise-syntax = { path = "../bytebraise-syntax", version = "0.1.0" }
 bytebraise-datasmart = { path = "../bytebraise-datasmart", version = "0.1.0" }
 
 [dev-dependencies]
-clap = { version = "4", features = ["derive"] }
-tempfile = "3"
+clap = { version = "4.6.10", features = ["derive"] }
+tempfile = "3.27.0"
 
 [features]
 default = []

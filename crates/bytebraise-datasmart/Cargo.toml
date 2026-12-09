@@ -8,26 +8,26 @@ authors.workspace = true
 license.workspace = true
 
 [dependencies]
-anyhow = "1"
+anyhow = "1.0.105"
 bytebraise-util = { path = "../bytebraise-util", version = "0.1.0" }
 bytebraise-syntax = { path = "../bytebraise-syntax", version = "0.1.0" }
 default-args = "1"
-derive_more = { version = "2", features = ["from"] }
-thiserror = "2"
-petgraph = "0.8.1"
+derive_more = { version = "2.1.1", features = ["from"] }
+thiserror = "2.0.21"
+petgraph = "0.8.3"
 fxhash = "0.2.1"
-indexmap = "2"
+indexmap = "2.14.2"
 itertools = "0.14.0"
-scopeguard = "1"
-tracing = "0.1"
-regex = "1"
+scopeguard = "1.2.0"
+tracing = "0.1.44"
+regex = "1.13.2"
 
 pyo3 = { version = "0.30.1", features = ["auto-initialize", "anyhow"], optional = true }
 
 [dev-dependencies]
-clap = { version = "4.5.31", features = ["derive"] }
+clap = { version = "4.6.10", features = ["derive"] }
 pretty_assertions = "1.4.1"
-test-log = { version = "0.2", features = ["trace"] }
+test-log = { version = "0.2.21", features = ["trace"] }
 
 [features]
 default = []
