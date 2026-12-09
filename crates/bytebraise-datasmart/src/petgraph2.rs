@@ -43,7 +43,7 @@ use scopeguard::{ScopeGuard, defer, guard};
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::fmt::{Debug, Display};
+use std::fmt::Debug;
 use std::fs::File;
 use std::io::Write;
 use std::path::Path;
@@ -622,12 +622,6 @@ impl DataSmart {
             }
         }
 
-        impl Display for RetValue {
-            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                write!(f, "{}", self.as_ref())
-            }
-        }
-
         let mut ret = match start.resolved_operator() {
             Operator::Normal(NormalOperator::WeakDefault) => {
                 RetValue::WeakDefault(start.rhs.clone())
@@ -656,8 +650,8 @@ impl DataSmart {
                         }
                     }
                     NormalOperator::DotEqual => {
-                        if matches!(ret, RetValue::Eager(_)) {
-                            ret = RetValue::Eager(ret.to_string() + &op.stmt.rhs);
+                        if let RetValue::Eager(value) = &mut ret {
+                            value.push_str(&op.stmt.rhs);
                         }
                     }
                     NormalOperator::EqualDot => {
@@ -666,8 +660,9 @@ impl DataSmart {
                         }
                     }
                     NormalOperator::PlusEqual => {
-                        if matches!(ret, RetValue::Eager(_)) {
-                            ret = RetValue::Eager(format!("{} {}", ret.as_ref(), op.stmt.rhs));
+                        if let RetValue::Eager(value) = &mut ret {
+                            value.push(' ');
+                            value.push_str(&op.stmt.rhs);
                         }
                     }
                     NormalOperator::EqualPlus => {
@@ -690,7 +685,7 @@ impl DataSmart {
                         ret = RetValue::Eager(new_ret);
                     }
                     OverrideOperator::Append => {
-                        ret = RetValue::Eager(ret.to_string() + &op.stmt.rhs);
+                        ret = RetValue::Eager(String::from(ret) + &op.stmt.rhs);
                     }
                     OverrideOperator::Prepend => {
                         ret = RetValue::Eager(format!("{}{}", op.stmt.rhs, ret.as_ref()));
@@ -703,7 +698,7 @@ impl DataSmart {
             return Some(self.expand(ret.as_ref()).unwrap());
         }
 
-        Some(ret.to_string())
+        Some(ret.into())
     }
 
     // TODO: this should return in insertion order, like BitBake?
