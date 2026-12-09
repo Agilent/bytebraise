@@ -1281,14 +1281,17 @@ impl DataSmart {
             .collect();
 
         if let Some(active_overrides) = override_state.as_ref() {
-            keys.extend(self.state.override_registrations.iter().filter_map(
-                |(key, registrations)| {
-                    registrations
-                        .iter()
-                        .any(|entry| entry.is_active(active_overrides))
-                        .then(|| key.clone())
-                },
-            ));
+            keys.extend(
+                self.state
+                    .override_registrations
+                    .iter()
+                    .filter(|(_, registrations)| {
+                        registrations
+                            .iter()
+                            .any(|entry| entry.is_active(active_overrides))
+                    })
+                    .map(|(key, _)| key.clone()),
+            );
         }
 
         Ok(keys.into_iter().sorted().collect_vec())
