@@ -1,7 +1,7 @@
 [package]
 name = "bytebraise-syntax"
 description = "BitBake parsing, syntax, and AST definitions for bytebraise"
-version = "0.1.1"
+version = "0.2.0"
 
 edition.workspace = true
 repository.workspace = true
@@ -15,4 +15,4 @@ cow-utils = "0.1.3"
 nested_intervals = "0.6.0"
 anyhow = "1.0.105"
 
-bytebraise-lexer = { path = "../bytebraise-lexer", version = "0.1.0" }
+bytebraise-lexer = { path = "../bytebraise-lexer", version = "0.2.0" }

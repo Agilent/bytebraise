@@ -12,7 +12,7 @@ license.workspace = true
 anyhow = "1.0.105"
 regex = "1.13.2"
 
-bytebraise-syntax = { path = "../bytebraise-syntax", version = "0.1.0" }
+bytebraise-syntax = { path = "../bytebraise-syntax", version = "0.2.0" }
 bytebraise-datasmart = { path = "../bytebraise-datasmart", version = "0.1.0" }
 
 [dev-dependencies]
