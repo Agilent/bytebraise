@@ -190,9 +190,7 @@ where
         <BTreeSet<T> as Into<VariableContents>>::into(
             value
                 .into_iter()
-                .map(|v| v.into())
-                .collect::<BTreeSet<_>>()
-                .into(),
+                .collect::<BTreeSet<_>>(),
         )
     }
 }
