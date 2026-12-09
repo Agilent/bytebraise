@@ -537,25 +537,25 @@ impl DataSmart {
 
         // The union of active overrides with whatever overrides were provided in the
         // direct-variant lookup. This is only used for override-scoped operators.
-        let var_suffix = parsed.override_scope().to_vec();
-        let override_selection_context: Cow<IndexSet<String>> = match var_suffix.is_empty() {
-            false => {
-                // TODO: revisit: are we sure the new overrides should be inserted into the beginning?
-                let mut new_overrides = IndexSet::from_iter(var_suffix.clone());
-                for old_override in override_state.iter() {
-                    new_overrides.insert(old_override.clone());
-                }
-
-                Cow::Owned(new_overrides)
-            }
-            true => override_state.clone(),
+        let var_suffix = parsed.override_scope();
+        let override_selection_context = if var_suffix.is_empty() {
+            Cow::Borrowed(override_state.as_ref())
+        } else {
+            // TODO: revisit: are we sure the new overrides should be inserted into the beginning?
+            Cow::Owned(
+                var_suffix
+                    .iter()
+                    .chain(override_state.iter())
+                    .cloned()
+                    .collect(),
+            )
         };
 
         let variable = self.ds.node_weight(*var_entry).unwrap();
         let selected_scope = if var_suffix.is_empty() {
             select_override_scope(variable, &override_selection_context)
         } else {
-            var_suffix.clone()
+            var_suffix.to_vec()
         };
 
         // The winning scope is selected globally above. Scores only order the operations that
