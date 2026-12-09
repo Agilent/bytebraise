@@ -573,6 +573,46 @@ OVERRIDES = "a:b"
     }
 
     #[test]
+    fn reads_can_suppress_the_requested_keys_weak_default() {
+        let d = eval(
+            r#"
+TEST ??= "weak"
+TEST:append = " tail"
+SCOPED:a ??= "variant"
+OVERRIDES = "a"
+            "#,
+        );
+
+        assert_eq!(
+            get_var!(
+                &d,
+                "TEST",
+                expand = false,
+                no_weak_default = true,
+                parsing = true
+            )
+            .unwrap(),
+            None
+        );
+        assert_eq!(
+            get_var!(&d, "TEST", no_weak_default = true)
+                .unwrap()
+                .as_deref(),
+            Some(" tail")
+        );
+        assert_eq!(
+            get_var!(&d, "SCOPED:a", no_weak_default = true).unwrap(),
+            None
+        );
+        assert_eq!(
+            get_var!(&d, "SCOPED", no_weak_default = true)
+                .unwrap()
+                .as_deref(),
+            Some("variant")
+        );
+    }
+
+    #[test]
     fn weak_default_append() {
         let d = eval(
             r#"

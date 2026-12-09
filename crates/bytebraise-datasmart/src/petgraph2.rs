@@ -628,8 +628,8 @@ impl DataSmart {
         let override_value = if let Some(registrations) = registrations.filter(|_| !parsing)
             && let Some(target) = select_override(registrations, override_state)
         {
-            // The selected key may have active overrides of its own.
-            self.get_var(target, false, false, no_weak_default)?
+            // Resolve the selected key with its own overrides and weak default.
+            get_var!(self, target, expand = false)?
         } else {
             None
         };
@@ -659,7 +659,11 @@ impl DataSmart {
                     NormalOperator::Default => {
                         value.get_or_insert_with(|| rhs.clone());
                     }
-                    NormalOperator::WeakDefault => weak_default = Some(rhs),
+                    NormalOperator::WeakDefault => {
+                        if !no_weak_default {
+                            weak_default = Some(rhs);
+                        }
+                    }
                     NormalOperator::DotEqual => value.get_or_insert_default().push_str(rhs),
                     NormalOperator::EqualDot => {
                         value = Some(format!("{rhs}{}", value.as_deref().unwrap_or_default()));
