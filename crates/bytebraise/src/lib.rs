@@ -1,5 +1,4 @@
 #![feature(min_specialization)]
-#![feature(assert_matches)]
 
 pub mod build;
 pub mod cooker_data;
