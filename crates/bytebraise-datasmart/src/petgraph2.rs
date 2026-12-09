@@ -560,11 +560,10 @@ impl DataSmart {
 
         // The winning scope is selected globally above. Scores only order the operations that
         // belong to that scope and the unqualified deferred operations that also apply to it.
-        let mut resolved_variable_operations: FifoHeap<ResolvedOperation> = variable
+        let resolved_variable_operations: FifoHeap<ResolvedOperation> = variable
             .statements
             .iter()
-            .enumerate()
-            .filter_map(|(stmt_index, statement)| {
+            .filter_map(|statement| {
                 let stmt_scope = statement.lhs.kind.override_scope();
                 if stmt_scope != selected_scope.as_slice()
                     && !(var_suffix.is_empty()
@@ -593,7 +592,6 @@ impl DataSmart {
                     OperationScope::Unqualified
                 };
                 let ret = ResolvedOperation {
-                    stmt_index,
                     scope,
                     stmt: statement,
                 };
@@ -607,7 +605,8 @@ impl DataSmart {
 
         dbg!(&resolved_variable_operations);
 
-        let resolved_start_value = resolved_variable_operations.first().cloned()?;
+        let mut operations = resolved_variable_operations.into_iter();
+        let resolved_start_value = operations.next()?;
 
         #[derive(Debug)]
         enum RetValue {
@@ -658,15 +657,9 @@ impl DataSmart {
             _ => RetValue::Eager(resolved_start_value.stmt.rhs.clone()),
         };
 
-        // TODO: filter in loop below?
-        resolved_variable_operations.retain(|op| {
-            // Remove the variable operation that we used for the start value, so we don't double apply
-            op.stmt_index != resolved_start_value.stmt_index
-        });
-
         eprintln!("start value for get {:?} = {:?} ", parsed, ret,);
 
-        for op in resolved_variable_operations {
+        for op in operations {
             // Weak default is handled the same as assign - priority selection happened above
             match op.stmt.resolved_operator() {
                 Operator::Normal(normal_operator) => match normal_operator {

@@ -56,7 +56,6 @@ pub(crate) enum OperationScope {
 pub struct ResolvedOperation<'a> {
     pub(crate) scope: OperationScope,
     pub(crate) stmt: &'a StatementNode2,
-    pub(crate) stmt_index: usize,
 }
 
 impl<'a> Ord for ResolvedOperation<'a> {
