@@ -86,6 +86,14 @@ struct OverrideRegistration {
     selector: Vec<String>,
 }
 
+impl OverrideRegistration {
+    fn is_active(&self, active_overrides: &IndexSet<String>) -> bool {
+        self.selector
+            .iter()
+            .all(|part| active_overrides.contains(part))
+    }
+}
+
 struct ResolvedValue<'a> {
     value: String,
     removes: HashSet<&'a str>,
@@ -108,12 +116,7 @@ fn select_override<'a>(
 ) -> Option<&'a str> {
     let mut active: IndexMap<_, _> = registrations
         .iter()
-        .filter(|entry| {
-            entry
-                .selector
-                .iter()
-                .all(|part| active_overrides.contains(part))
-        })
+        .filter(|entry| entry.is_active(active_overrides))
         .map(|entry| (entry.selector.clone(), entry.key.as_str()))
         .collect();
 
@@ -363,9 +366,7 @@ impl DataSmart {
         let active = self.active_overrides.get_mut().as_ref();
         let variants = registrations
             .iter()
-            .filter(|entry| {
-                active.is_some_and(|active| entry.selector.iter().all(|part| active.contains(part)))
-            })
+            .filter(|entry| active.is_some_and(|active| entry.is_active(active)))
             .map(|entry| entry.key.clone())
             .collect_vec();
 
@@ -932,12 +933,7 @@ impl DataSmart {
                     .filter_map(|(key, registrations)| {
                         registrations
                             .iter()
-                            .any(|entry| {
-                                entry
-                                    .selector
-                                    .iter()
-                                    .all(|part| active_overrides.contains(part))
-                            })
+                            .any(|entry| entry.is_active(active_overrides))
                             .then(|| key.clone())
                     }),
             );
