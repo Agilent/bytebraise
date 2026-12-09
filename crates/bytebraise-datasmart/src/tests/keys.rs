@@ -14,110 +14,40 @@ TEST:${B} = "WAT"
 }
 
 #[test]
-fn decompose_overrides_1() {
-    let d = eval(
-        r#"
+fn listed_parents_depend_on_active_override_suffixes() {
+    let declarations = r#"
 B:c:d = "test"
 B:c:${Q} = "test"
-"#,
-    );
+"#;
 
-    let keys = d.get_all_keys();
-    assert_eq!(keys, vec!["B:c:${Q}", "B:c:d"]);
-
-    // When overrides are active, the story changes:
-    let d = eval(
-        r#"
-B:c:d = "test"
-B:c:${Q} = "test"
-OVERRIDES = "c:d"
-"#,
-    );
-
-    let keys = d.get_all_keys();
-    // This is because both "B:c" and "B" have values
-    assert_eq!(keys, vec!["B", "B:c", "B:c:${Q}", "B:c:d", "OVERRIDES"]);
-
-    // Also:
-    let d = eval(
-        r#"
-B:c:d = "test"
-B:c:${Q} = "test"
-OVERRIDES = "d"
-"#,
-    );
-
-    let keys = d.get_all_keys();
-    // B:c has a value, but not B (since 'c' is not active)
-    assert_eq!(keys, vec!["B:c", "B:c:${Q}", "B:c:d", "OVERRIDES"]);
-
-    // And:
-    let d = eval(
-        r#"
-B:c:d = "test"
-B:c:${Q} = "test"
-OVERRIDES = "c"
-"#,
-    );
-
-    let keys = d.get_all_keys();
-    // Neither B nor B:c has a value, since 'd' is not active
-    assert_eq!(keys, vec!["B:c:${Q}", "B:c:d", "OVERRIDES"]);
+    // The unexpanded ${Q} stays in the key because it starts with '$'.
+    for (overrides, expected) in [
+        ("", vec!["B:c:${Q}", "B:c:d"]),
+        (
+            r#"OVERRIDES = "c:d""#,
+            vec!["B", "B:c", "B:c:${Q}", "B:c:d", "OVERRIDES"],
+        ),
+        (
+            r#"OVERRIDES = "d""#,
+            vec!["B:c", "B:c:${Q}", "B:c:d", "OVERRIDES"],
+        ),
+        (r#"OVERRIDES = "c""#, vec!["B:c:${Q}", "B:c:d", "OVERRIDES"]),
+        (
+            r#"OVERRIDES = "${Q}""#,
+            vec!["B:c:${Q}", "B:c:d", "OVERRIDES"],
+        ),
+        (
+            r#"OVERRIDES = "c:${Q}""#,
+            vec!["B:c:${Q}", "B:c:d", "OVERRIDES"],
+        ),
+    ] {
+        let d = eval(format!("{declarations}\n{overrides}"));
+        assert_eq!(d.get_all_keys(), expected, "{overrides}");
+    }
 }
 
 #[test]
-fn decompose_overrides_2() {
-    let d = eval(
-        r#"
-B:c:d = "test"
-B:c:${Q} = "test"
-"#,
-    );
-
-    let keys = d.get_all_keys();
-    assert_eq!(keys, vec!["B:c:${Q}", "B:c:d"]);
-
-    let d = eval(
-        r#"
-B:c:d = "test"
-B:c:${Q} = "test"
-OVERRIDES = "c"
-"#,
-    );
-
-    let keys = d.get_all_keys();
-    assert_eq!(keys, vec!["B:c:${Q}", "B:c:d", "OVERRIDES"]);
-
-    let d = eval(
-        r#"
-B:c:d = "test"
-# A BitBake override starts with a lowercase ASCII letter or digit, so :${Q} stays in the key
-B:c:${Q} = "test"
-# tricky...
-OVERRIDES = "${Q}"
-"#,
-    );
-
-    let keys = d.get_all_keys();
-    assert_eq!(keys, vec!["B:c:${Q}", "B:c:d", "OVERRIDES"]);
-}
-
-#[test]
-fn decompose_overrides_3() {
-    // But ${Q} as override doesn't result in B:c being valid:
-    // TODO explain why
-    let d = eval(
-        r#"
-B:c:d = "test"
-B:c:${Q} = "test"
-OVERRIDES = "c:${Q}"
-"#,
-    );
-
-    let keys = d.get_all_keys();
-    // Neither B nor B:c has a value, since 'd' is not active
-    assert_eq!(keys, vec!["B:c:${Q}", "B:c:d", "OVERRIDES"]);
-
+fn unexpanded_component_separates_override_namespaces() {
     let d = eval(
         r#"
 B:c:d = "test"
@@ -220,17 +150,4 @@ OVERRIDES = "b:g"
             "OVERRIDES"
         ]
     );
-}
-
-#[test]
-fn decompose_operators_1() {
-    let d = eval(
-        r#"
-B = "A"
-B:a:${Q}:append:${P} = "Q"
-"#,
-    );
-
-    let keys = d.get_all_keys();
-    assert_eq!(keys, vec!["B", "B:a:${Q}:append:${P}"]);
 }

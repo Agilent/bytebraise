@@ -2,43 +2,35 @@
 use crate::{evaluate::eval, macros::get_var};
 
 #[test]
-fn del_var_1() {
-    let mut d = eval(
-        r#"
+fn deleting_a_key_keeps_its_descendants() {
+    let values = [("TEST", "1"), ("TEST:a", "2"), ("TEST:a:b", "3")];
+    for deleted in ["TEST", "TEST:a"] {
+        let mut d = eval(
+            r#"
 TEST = "1"
 TEST:a = "2"
 TEST:a:b = "3"
 "#,
-    );
+        );
 
-    assert_eq!(get_var!(&d, "TEST").unwrap(), "1");
-    assert_eq!(get_var!(&d, "TEST:a").unwrap(), "2");
-    assert_eq!(get_var!(&d, "TEST:a:b").unwrap(), "3");
-    d.del_var("TEST:a").unwrap();
+        for (key, value) in values {
+            assert_eq!(
+                get_var!(&d, key).as_deref(),
+                Some(value),
+                "before deleting {deleted}: {key}"
+            );
+        }
+        d.del_var(deleted).unwrap();
 
-    assert_eq!(get_var!(&d, "TEST").unwrap(), "1");
-    assert_eq!(get_var!(&d, "TEST:a"), None);
-    assert_eq!(get_var!(&d, "TEST:a:b").unwrap(), "3");
-}
-
-#[test]
-fn del_var_2() {
-    let mut d = eval(
-        r#"
-TEST = "1"
-TEST:a = "2"
-TEST:a:b = "3"
-"#,
-    );
-
-    assert_eq!(get_var!(&d, "TEST").unwrap(), "1");
-    assert_eq!(get_var!(&d, "TEST:a").unwrap(), "2");
-    assert_eq!(get_var!(&d, "TEST:a:b").unwrap(), "3");
-    d.del_var("TEST").unwrap();
-
-    assert_eq!(get_var!(&d, "TEST"), None);
-    assert_eq!(get_var!(&d, "TEST:a").unwrap(), "2");
-    assert_eq!(get_var!(&d, "TEST:a:b").unwrap(), "3");
+        for (key, value) in values {
+            let expected = (key != deleted).then_some(value);
+            assert_eq!(
+                get_var!(&d, key).as_deref(),
+                expected,
+                "after deleting {deleted}: {key}"
+            );
+        }
+    }
 }
 
 #[test]

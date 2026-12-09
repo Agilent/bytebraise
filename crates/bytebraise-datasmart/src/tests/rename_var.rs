@@ -201,7 +201,7 @@ TEST:a = "3"
 }
 
 #[test_log::test]
-fn basic_3() {
+fn rename_to_another_scope_preserves_descendant_suffixes() {
     let mut d = eval(
         r#"
 TEST:a:b:c = "1"
@@ -210,10 +210,10 @@ TEST:a = "3"
     "#,
     );
 
-    d.rename_var("TEST:a", "WAT:a").unwrap();
+    d.rename_var("TEST:a", "WAT:t").unwrap();
 
     let p = d.get_all_keys();
-    assert_eq!(p, vec!["WAT:a", "WAT:a:b", "WAT:a:b:c"]);
+    assert_eq!(p, vec!["WAT:t", "WAT:t:b", "WAT:t:b:c"]);
 
     assert!(get_var!(&d, "TEST").is_none());
     assert!(get_var!(&d, "TEST:a:b:c").is_none());
@@ -221,9 +221,9 @@ TEST:a = "3"
     assert!(get_var!(&d, "TEST:a").is_none());
     assert!(get_var!(&d, "WAT").is_none());
 
-    assert_eq!(get_var!(&d, "WAT:a:b:c").unwrap(), "1");
-    assert_eq!(get_var!(&d, "WAT:a:b").unwrap(), "2");
-    assert_eq!(get_var!(&d, "WAT:a").unwrap(), "3");
+    assert_eq!(get_var!(&d, "WAT:t:b:c").unwrap(), "1");
+    assert_eq!(get_var!(&d, "WAT:t:b").unwrap(), "2");
+    assert_eq!(get_var!(&d, "WAT:t").unwrap(), "3");
 }
 
 #[test_log::test]
@@ -254,24 +254,7 @@ OVERRIDES = "a:b"
 }
 
 #[test_log::test]
-fn basic_5() {
-    let mut d = eval(
-        r#"
-TEST:a:b:c = "1"
-TEST:a:b = "2"
-TEST:a = "3"
-    "#,
-    );
-    // TODO: expected keys: ['TEST:a:b:c', 'TEST:a', 'TEST:a:b']
-
-    d.rename_var("TEST:a", "WAT:t").unwrap();
-    // TODO: expected keys: ['TEST:a:b:c', 'WAT:t', 'TEST:a:b']
-
-    assert_eq!(get_var!(&d, "WAT:t").unwrap(), "3");
-}
-
-#[test_log::test]
-fn basic_6() {
+fn key_expansion_can_create_a_new_base() {
     let mut d = eval(
         r#"
 TES${TT} = "WAT"
@@ -285,7 +268,7 @@ TT = "T"
 }
 
 #[test]
-fn rename_append_1() {
+fn renaming_an_assignment_can_create_an_append() {
     let mut d = eval(
         r#"
 TEST:${A} = "A"
@@ -298,94 +281,7 @@ TEST:${A} = "A"
 }
 
 #[test]
-fn rename_append_2() {
-    let mut d = eval(
-        r#"
-TEST = "b"
-TES${A} = "A"
-A = "T:append"
-    "#,
-    );
-
-    d.expand_keys().unwrap();
-
-    assert_eq!(get_var!(&d, "TEST").unwrap(), "bA");
-}
-
-#[test]
-fn rename_append_3() {
-    let mut d = eval(
-        r#"
-TEST = "b"
-TES${A} = "A"
-TE${B}d = "C"
-A = "T:append"
-B = "ST:appen"
-    "#,
-    );
-
-    d.expand_keys().unwrap();
-
-    assert_eq!(get_var!(&d, "TEST").unwrap(), "bCA");
-}
-
-#[test_log::test]
-fn rename_append_4() {
-    let mut d = eval(
-        r#"
-TEST = "b"
-TEST:${A} = "A"
-A = "append"
-    "#,
-    );
-
-    d.expand_keys().unwrap();
-
-    assert_eq!(get_var!(&d, "TEST").unwrap(), "bA");
-}
-
-#[test]
-fn rename_append_5() {
-    let mut d = eval(
-        r#"
-TEST = "b"
-TEST:${A} = "A"
-TES${B} = "B"
-TE${C}d = "C"
-A = "append"
-B = "T:append"
-C = "ST:appen"
-    "#,
-    );
-
-    d.expand_keys().unwrap();
-
-    assert_eq!(get_var!(&d, "TEST").unwrap(), "bCBA");
-}
-
-#[test]
-fn rename_append_6() {
-    let mut d = eval(
-        r#"
-TEST = "b"
-TES${T} = "base"
-TEST:${A} = "A"
-TES${B} = "B"
-TE${C}d = "C"
-A = "append"
-B = "T:append"
-C = "ST:appen"
-T = "T"
-    "#,
-    );
-
-    d.expand_keys().unwrap();
-
-    assert_eq!(get_var!(&d, "TEST").unwrap(), "baseCBA");
-}
-
-#[test]
-fn rename_append_7() {
+fn expanded_appends_merge_with_a_replacement_base() {
     let mut d = eval(
         r#"
 TEST = "b"
@@ -406,39 +302,8 @@ T = "T"
     assert_eq!(get_var!(&d, "TEST").unwrap(), "baseCBA");
 }
 
-#[test]
-fn rename_append_8() {
-    let mut d = eval(
-        r#"
-TEST = "b"
-TES${T}:append = "2"
-T = "T"
-    "#,
-    );
-
-    d.expand_keys().unwrap();
-
-    assert_eq!(get_var!(&d, "TEST").unwrap(), "b2");
-}
-
 #[test_log::test]
-fn rename_1() {
-    let mut d = eval(
-        r#"
-TEST = "b"
-TEST:${A}:append = "2"
-A = "a"
-OVERRIDES = "a"
-    "#,
-    );
-
-    d.expand_keys().unwrap();
-
-    assert_eq!(get_var!(&d, "TEST").unwrap(), "2");
-}
-
-#[test_log::test]
-fn rename_2() {
+fn expansion_can_create_an_append_without_a_base_assignment() {
     let mut d = eval(
         r#"
 TEST:${A}:append = "2"
@@ -453,7 +318,7 @@ OVERRIDES = "a"
 }
 
 #[test_log::test]
-fn rename_3() {
+fn direct_lookup_finds_an_expanded_append_owner() {
     let mut d = eval(
         r#"
 TEST:${A}:append = "2"

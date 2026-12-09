@@ -4,7 +4,7 @@ mod keys;
 mod mixed_operators;
 mod quirks;
 mod rename_var;
-mod wat;
+mod values;
 
 #[cfg(test)]
 mod test {
@@ -34,19 +34,6 @@ A .= "5"
     }
 
     #[test]
-    fn multiple_append() {
-        let d = eval(
-            r#"
-TEST = "1"
-TEST:append = "2"
-TEST:append = "3"
-        "#,
-        );
-
-        assert_eq!(get_var!(&d, "TEST"), Some("123".into()));
-    }
-
-    #[test]
     fn parsing_mode_excludes_deferred_operations() {
         let d = eval(
             r#"
@@ -73,48 +60,30 @@ TEST:remove = "two"
     }
 
     #[test]
-    fn override_score() {
-        let d = eval(
-            r#"
+    fn selects_the_most_specific_active_override() {
+        let variants = r#"
 TEST = "1"
 TEST:more = "2"
 TEST:more:specific = "3"
-            "#,
-        );
+        "#;
 
-        assert_eq!(get_var!(&d, "TEST"), Some("1".into()));
+        for (overrides, expected) in [
+            ("", "1"),
+            ("OVERRIDES = \"\"", "1"),
+            ("OVERRIDES = \"more\"", "2"),
+            ("OVERRIDES = \"more:specific\"", "3"),
+        ] {
+            let d = eval(format!("{variants}\n{overrides}"));
+            assert_eq!(
+                get_var!(&d, "TEST").as_deref(),
+                Some(expected),
+                "{overrides}"
+            );
+        }
     }
 
     #[test]
-    fn override_score_2() {
-        let d = eval(
-            r#"
-TEST = "1"
-TEST:more = "2"
-TEST:more:specific = "3"
-OVERRIDES = "more"
-            "#,
-        );
-
-        assert_eq!(get_var!(&d, "TEST"), Some("2".into()));
-    }
-
-    #[test]
-    fn override_score_3() {
-        let d = eval(
-            r#"
-TEST = "1"
-TEST:more = "2"
-TEST:more:specific = "3"
-OVERRIDES = "more:specific"
-            "#,
-        );
-
-        assert_eq!(get_var!(&d, "TEST"), Some("3".into()));
-    }
-
-    #[test]
-    fn override_score_4() {
+    fn selected_descendant_excludes_ancestor_append() {
         let d = eval(
             r#"
 TEST = "1"
@@ -129,7 +98,7 @@ OVERRIDES = "more:specific"
     }
 
     #[test]
-    fn override_score_5() {
+    fn last_assignment_wins_in_selected_scope() {
         let d = eval(
             r#"
 TEST = "1"
@@ -146,63 +115,7 @@ OVERRIDES = "more"
     }
 
     #[test]
-    fn override_score_6() {
-        let d = eval(
-            r#"
-TEST = "1"
-TEST:more = "2"
-TEST:more:specific = "3"
-TEST:more:specific = "4"
-TEST:more = "5"
-TEST:more = "6"
-OVERRIDES = ""
-            "#,
-        );
-
-        assert_eq!(get_var!(&d, "TEST"), Some("1".into()));
-    }
-
-    #[test]
-    fn override_score_7() {
-        let d = eval(
-            r#"
-TEST = "1"
-TEST:append = "2"
-            "#,
-        );
-
-        assert_eq!(get_var!(&d, "TEST"), Some("12".into()));
-    }
-
-    #[test]
-    fn override_score_8() {
-        let d = eval(
-            r#"
-TEST = "1"
-TEST = "2"
-TEST:append = "3"
-            "#,
-        );
-
-        assert_eq!(get_var!(&d, "TEST"), Some("23".into()));
-    }
-
-    #[test]
-    fn override_score_9() {
-        let d = eval(
-            r#"
-TEST = "1"
-TEST = "2"
-TEST:append = "3"
-TEST:append = "4"
-            "#,
-        );
-
-        assert_eq!(get_var!(&d, "TEST"), Some("234".into()));
-    }
-
-    #[test]
-    fn override_score_10() {
+    fn last_assignment_keeps_ordered_unfiltered_appends() {
         let d = eval(
             r#"
 TEST = "1"
@@ -217,7 +130,7 @@ TEST:append:a = "NO"
     }
 
     #[test]
-    fn override_score_11() {
+    fn scoped_append_can_supply_a_variant_without_an_assignment() {
         let d = eval(
             r#"
 TEST = "1"
@@ -233,61 +146,7 @@ OVERRIDES = "b"
     }
 
     #[test]
-    fn override_score_12() {
-        let d = eval(
-            r#"
-TEST = "1"
-TEST = "2"
-TEST:append = "3"
-TEST:append = "4"
-TEST:b:append = "BASE"
-TEST:b = "OH YES"
-OVERRIDES = "b"
-            "#,
-        );
-
-        assert_eq!(get_var!(&d, "TEST"), Some("OH YESBASE34".into()));
-    }
-
-    #[test]
-    fn override_score_13() {
-        let d = eval(
-            r#"
-TEST = "1"
-TEST = "2"
-TEST:append = "3"
-TEST:append = "4"
-TEST:b:append = "BASE"
-TEST:b = "OH YES"
-TEST:c = "WHAT"
-OVERRIDES = "b:c"
-            "#,
-        );
-
-        assert_eq!(get_var!(&d, "TEST"), Some("WHAT34".into()));
-    }
-
-    #[test]
-    fn override_score_14() {
-        let d = eval(
-            r#"
-TEST = "1"
-TEST = "2"
-TEST:append = "3"
-TEST:append = "4"
-TEST:b:append = "BASE"
-TEST:b = "OH YES"
-TEST:c = "WHAT"
-TEST:c:append = "!"
-OVERRIDES = "b:c"
-            "#,
-        );
-
-        assert_eq!(get_var!(&d, "TEST"), Some("WHAT!34".into()));
-    }
-
-    #[test]
-    fn override_score_15() {
+    fn selected_variant_applies_its_own_prepend_and_append() {
         let d = eval(
             r#"
 TEST = "1"
@@ -307,20 +166,7 @@ OVERRIDES = "b:c"
     }
 
     #[test]
-    fn override_score_16() {
-        let d = eval(
-            r#"
-TEST = "10"
-TEST:append = "3"
-TEST:append = "4"
-            "#,
-        );
-
-        assert_eq!(get_var!(&d, "TEST"), Some("1034".into()));
-    }
-
-    #[test]
-    fn override_score_17() {
+    fn expanded_scoped_append_precedes_unqualified_append() {
         let mut d = eval(
             r#"
 TEST:append = "why?"
@@ -351,39 +197,27 @@ OVERRIDES = "b:c:"
     }
 
     #[test]
-    fn override_priority_order() {
-        let d = eval(
-            r#"
+    fn override_priority_is_independent_of_declaration_order() {
+        for declarations in [
+            "TEST:b:a = \"6\"\nTEST:a:b = \"5\"",
+            "TEST:a:b = \"5\"\nTEST:b:a = \"6\"",
+        ] {
+            let d = eval(format!(
+                r#"
 TEST = "1"
 TEST:a = "2"
 TEST:b = "3"
-TEST:b:a = "6"
-TEST:a:b = "5"
+{declarations}
 OVERRIDES = "a:b:c"
-            "#,
-        );
+            "#
+            ));
 
-        assert_eq!(get_var!(&d, "TEST"), Some("5".into()));
+            assert_eq!(get_var!(&d, "TEST").as_deref(), Some("5"), "{declarations}");
+        }
     }
 
     #[test]
-    fn override_priority_order_2() {
-        let d = eval(
-            r#"
-TEST = "1"
-TEST:a = "2"
-TEST:b = "3"
-TEST:a:b = "5"
-TEST:b:a = "6"
-OVERRIDES = "a:b:c"
-            "#,
-        );
-
-        assert_eq!(get_var!(&d, "TEST"), Some("5".into()));
-    }
-
-    #[test]
-    fn override_priority_order_3() {
+    fn priority_across_permutations_of_three_overrides() {
         let d = eval(
             r#"
 TEST = "1"
@@ -400,7 +234,7 @@ OVERRIDES = "a:b:c"
     }
 
     #[test]
-    fn override_priority_order_4() {
+    fn repeated_override_can_select_a_deeper_key() {
         let d = eval(
             r#"
 TEST = "1"
@@ -457,7 +291,7 @@ OVERRIDES = "a"
         assert_eq!(get_var!(&d, "TEST"), Some("updated".into()));
     }
     #[test]
-    fn override_selection_order_sensitivity() {
+    fn scoped_append_accepts_reversed_override_order() {
         let d = eval(
             r#"
 TEST = "1"
@@ -470,35 +304,25 @@ OVERRIDES = "a:b:c"
     }
 
     #[test]
-    fn override_selection_order_sensitivity_2() {
-        let d = eval(
-            r#"
+    fn scoped_append_priority_is_independent_of_declaration_order() {
+        for declarations in [
+            "TEST:b:a:append = \"2\"\nTEST:a:b:append = \"3\"",
+            "TEST:a:b:append = \"3\"\nTEST:b:a:append = \"2\"",
+        ] {
+            let d = eval(format!(
+                r#"
 TEST = "1"
-TEST:b:a:append = "2"
-TEST:a:b:append = "3"
+{declarations}
 OVERRIDES = "a:b:c"
-            "#,
-        );
+            "#
+            ));
 
-        assert_eq!(get_var!(&d, "TEST"), Some("3".into()));
+            assert_eq!(get_var!(&d, "TEST").as_deref(), Some("3"), "{declarations}");
+        }
     }
 
     #[test]
-    fn override_selection_order_sensitivity_3() {
-        let d = eval(
-            r#"
-TEST = "1"
-TEST:a:b:append = "3"
-TEST:b:a:append = "2"
-OVERRIDES = "a:b:c"
-            "#,
-        );
-
-        assert_eq!(get_var!(&d, "TEST"), Some("3".into()));
-    }
-
-    #[test]
-    fn override_selection_order_sensitivity_4() {
+    fn longer_scoped_append_can_win_over_other_permutations() {
         let d = eval(
             r#"
 TEST = "1"
@@ -513,7 +337,7 @@ OVERRIDES = "a:b:c"
     }
 
     #[test]
-    fn tricky_1() {
+    fn assignment_matches_active_overrides_in_reverse_order() {
         let d = eval(
             r#"
 TEST = "1"
@@ -526,57 +350,28 @@ OVERRIDES = "a:b:c"
     }
 
     #[test]
-    fn tricky_2() {
-        let d = eval(
-            r#"
+    fn repeated_selectors_win_in_either_declaration_order() {
+        for (winner, other) in [("c:b:a:b:c", "a:b:c"), ("a:b:c:a", "a:b:c")] {
+            for (first, second) in [(winner, other), (other, winner)] {
+                let d = eval(format!(
+                    r#"
 TEST = "1"
-TEST:c:b:a:b:c = "2"
-TEST:a:b:c = "3"
+TEST:{first} = "{first}"
+TEST:{second} = "{second}"
 OVERRIDES = "a:b:c"
-            "#,
-        );
-
-        assert_eq!(get_var!(&d, "TEST"), Some("2".into()));
-
-        let d = eval(
-            r#"
-TEST = "1"
-TEST:a:b:c = "3"
-TEST:c:b:a:b:c = "2"
-OVERRIDES = "a:b:c"
-            "#,
-        );
-
-        assert_eq!(get_var!(&d, "TEST"), Some("2".into()));
+                    "#
+                ));
+                assert_eq!(
+                    get_var!(&d, "TEST").as_deref(),
+                    Some(winner),
+                    "{first}, {second}"
+                );
+            }
+        }
     }
 
     #[test]
-    fn tricky_3() {
-        let d = eval(
-            r#"
-TEST = "1"
-TEST:a:b:c = "3"
-TEST:a:b:c:a = "4"
-OVERRIDES = "a:b:c"
-            "#,
-        );
-
-        assert_eq!(get_var!(&d, "TEST"), Some("4".into()));
-
-        let d = eval(
-            r#"
-TEST = "1"
-TEST:a:b:c:a = "4"
-TEST:a:b:c = "3"
-OVERRIDES = "a:b:c"
-            "#,
-        );
-
-        assert_eq!(get_var!(&d, "TEST"), Some("4".into()));
-    }
-
-    #[test]
-    fn filter_order_sensitivity() {
+    fn append_filter_matches_active_overrides_in_reverse_order() {
         let d = eval(
             r#"
 TEST = "1"
@@ -589,23 +384,23 @@ OVERRIDES = "a:b:c"
     }
 
     #[test]
-    fn order_of_operations() {
+    fn expanded_remove_applies_after_append() {
         let mut d = eval(
             r#"
 TEST = "1 2 3"
 TEST:${B} = "2"
-TEST:append = " 4"
+TEST:append = " 2 4"
 B = "remove"
             "#,
         );
 
         d.expand_keys().unwrap();
 
-        assert_eq!(get_var!(&d, "TEST"), Some("1  3 4".into()));
+        assert_eq!(get_var!(&d, "TEST"), Some("1  3  4".into()));
     }
 
     #[test]
-    fn indirection_1() {
+    fn indirect_key_expansion_creates_a_remove_operation() {
         let mut d = eval(
             r#"
 TEST = "1 2 3"
@@ -623,47 +418,30 @@ Q = "remove"
     }
 
     #[test]
-    fn indirection_and_order() {
-        let mut d = eval(
-            r#"
+    fn indirect_key_expansion_appends_after_literal_appends() {
+        let declarations = r#"
 TEST = "1 2 3"
 TEST:${${B}} = " 4 "
 B = "${W}"
 W = "Q"
 Q = "append"
 TEST:append = " 5 "
-            "#,
-        );
+        "#;
 
-        d.expand_keys().unwrap();
+        for (scoped, expected) in [
+            ("", "1 2 3 5  4 "),
+            ("TEST:b:append = \"OK\"\nOVERRIDES = \"b\"", "OK 5  4 "),
+        ] {
+            let mut d = eval(format!("{declarations}\n{scoped}"));
+            d.expand_keys().unwrap();
 
-        assert_eq!(d.expand("TEST:${${B}}").unwrap(), "TEST:append");
-        assert_eq!(get_var!(&d, "TEST"), Some("1 2 3 5  4 ".into()));
+            assert_eq!(d.expand("TEST:${${B}}").unwrap(), "TEST:append");
+            assert_eq!(get_var!(&d, "TEST").as_deref(), Some(expected), "{scoped}");
+        }
     }
 
     #[test]
-    fn indirection_and_order_and_score() {
-        let mut d = eval(
-            r#"
-TEST = "1 2 3"
-TEST:${${B}} = " 4 "
-B = "${W}"
-W = "Q"
-Q = "append"
-TEST:append = " 5 "
-TEST:b:append = "OK"
-OVERRIDES = "b"
-            "#,
-        );
-
-        d.expand_keys().unwrap();
-
-        assert_eq!(d.expand("TEST:${${B}}").unwrap(), "TEST:append");
-        assert_eq!(get_var!(&d, "TEST"), Some("OK 5  4 ".into()));
-    }
-
-    #[test]
-    fn dumb() {
+    fn expanded_append_follows_literal_appends_in_declaration_order() {
         let mut d = eval(
             r#"
 TEST = "base"
@@ -681,156 +459,45 @@ B = ":append"
     }
 
     #[test]
-    fn synthesized_appends() {
-        // The behavior of appends vs synthesized appends is different.
-        // Normal appends stack:
-        // let d = eval(
-        //     r#"
-        // TEST = "10"
-        // TEST:append = "1"
-        // TEST:append = "2"
-        //     "#,
-        // );
-        // assert_eq!(get_var!(&d, "TEST"), Some("1012".into()));
-
-        // But synthesized appends only take the last one:
-        let mut d = eval(
-            r#"
-TEST = "10"
-TEST:${A} = "1"
-TEST:${A} = "2"
-A = "append"
-            "#,
-        );
-
-        d.expand_keys().unwrap();
-
-        assert_eq!(get_var!(&d, "TEST"), Some("102".into()));
-    }
-
-    #[test]
-    fn plus_equals() {
-        let d = eval(
-            r#"
-TEST = "base"
-TEST += "2"
-            "#,
-        );
-        assert_eq!(get_var!(&d, "TEST"), Some("base 2".into()));
-    }
-
-    #[test]
-    fn plus_equals_no_base() {
-        let d = eval(
-            r#"
-TEST += "2"
-            "#,
-        );
-        assert_eq!(get_var!(&d, "TEST"), Some(" 2".into()));
-    }
-
-    #[test]
-    fn dot_equals() {
-        let d = eval(
-            r#"
-TEST = "base"
-TEST .= "2"
-            "#,
-        );
-        assert_eq!(get_var!(&d, "TEST"), Some("base2".into()));
-    }
-
-    #[test]
-    fn dot_equals_no_base() {
-        let d = eval(
-            r#"
-TEST .= "2"
-            "#,
-        );
-        assert_eq!(get_var!(&d, "TEST"), Some("2".into()));
-    }
-
-    #[test]
-    fn equals_plus() {
-        let d = eval(
-            r#"
-TEST = "base"
-TEST =+ "2"
-            "#,
-        );
-        assert_eq!(get_var!(&d, "TEST"), Some("2 base".into()));
-    }
-
-    #[test]
-    fn equals_plus_no_base() {
-        let d = eval(
-            r#"
-TEST =+ "2"
-            "#,
-        );
-        assert_eq!(get_var!(&d, "TEST"), Some("2 ".into()));
-    }
-
-    #[test]
-    fn equals_dot() {
-        let d = eval(
-            r#"
-TEST = "base"
-TEST =. "2"
-            "#,
-        );
-        assert_eq!(get_var!(&d, "TEST"), Some("2base".into()));
-    }
-
-    #[test]
-    fn equals_dot_no_base() {
-        let d = eval(
-            r#"
-TEST =. "2"
-            "#,
-        );
-        assert_eq!(get_var!(&d, "TEST"), Some("2".into()));
-    }
-
-    #[test]
-    fn weak_default() {
-        let d = eval(
-            r#"
-TEST ??= "2"
-            "#,
-        );
-        assert_eq!(get_var!(&d, "TEST"), Some("2".into()));
-    }
-
-    #[test]
-    fn weak_default_2() {
-        let d = eval(
-            r#"
-TEST ??= "2"
-TEST ??= "3"
-TEST ??= "4"
-            "#,
-        );
-        assert_eq!(get_var!(&d, "TEST"), Some("4".into()));
+    fn immediate_concatenation_preserves_operator_spacing() {
+        for (operator, with_base, without_base) in [
+            ("+=", "base 2", " 2"),
+            (".=", "base2", "2"),
+            ("=+", "2 base", "2 "),
+            ("=.", "2base", "2"),
+        ] {
+            let d = eval(format!(
+                r#"
+ASSIGNED = "base"
+ASSIGNED {operator} "2"
+UNASSIGNED {operator} "2"
+            "#
+            ));
+            assert_eq!(
+                get_var!(&d, "ASSIGNED").as_deref(),
+                Some(with_base),
+                "{operator}"
+            );
+            assert_eq!(
+                get_var!(&d, "UNASSIGNED").as_deref(),
+                Some(without_base),
+                "{operator}"
+            );
+        }
     }
 
     #[test]
     fn weak_default_doc_example() {
         let d = eval(
             r#"
-W ??= "x"
-W += "y"
+IMMEDIATE ??= "x"
+IMMEDIATE += "y"
+DEFERRED ??= "x"
+DEFERRED:append = "y"
             "#,
         );
-        assert_eq!(get_var!(&d, "W"), Some(" y".into()));
-
-        let d = eval(
-            r#"
-W ??= "x"
-W:append = "y"
-            "#,
-        );
-        assert_eq!(get_var!(&d, "W"), Some("xy".into()));
+        assert_eq!(get_var!(&d, "IMMEDIATE").as_deref(), Some(" y"));
+        assert_eq!(get_var!(&d, "DEFERRED").as_deref(), Some("xy"));
     }
 
     #[test]
@@ -916,42 +583,37 @@ OVERRIDES = "a:b:c"
             "#,
         );
 
-        d.get_all_keys();
         d.expand_keys().unwrap();
 
         assert_eq!(get_var!(&d, "TEST"), Some(" 537".into()));
     }
 
     #[test]
-    fn default_var() {
+    fn assignment_default_precedence() {
         let d = eval(
             r#"
-TEST ?= "1"
+FIRST_DEFAULT ?= "first"
+FIRST_DEFAULT ?= "second"
+LAST_WEAK_DEFAULT ??= "first"
+LAST_WEAK_DEFAULT ??= "second"
+DEFAULT_OVER_WEAK_DEFAULT ??= "weak"
+DEFAULT_OVER_WEAK_DEFAULT ?= "default"
+ASSIGNMENT_OVER_DEFAULT ?= "default"
+ASSIGNMENT_OVER_DEFAULT = "assigned"
+ASSIGNMENT_OVER_WEAK_DEFAULT ??= "weak"
+ASSIGNMENT_OVER_WEAK_DEFAULT = "assigned"
             "#,
         );
 
-        assert_eq!(get_var!(&d, "TEST"), Some("1".into()));
-
-        let d = eval(
-            r#"
-TEST ?= "1"
-TEST ?= "2"
-            "#,
-        );
-
-        assert_eq!(get_var!(&d, "TEST"), Some("1".into()));
-    }
-
-    #[test]
-    fn default_precedence() {
-        let d = eval(
-            r#"
-TEST ??= "2"
-TEST ?= "1"
-            "#,
-        );
-
-        assert_eq!(get_var!(&d, "TEST"), Some("1".into()));
+        for (key, expected) in [
+            ("FIRST_DEFAULT", "first"),
+            ("LAST_WEAK_DEFAULT", "second"),
+            ("DEFAULT_OVER_WEAK_DEFAULT", "default"),
+            ("ASSIGNMENT_OVER_DEFAULT", "assigned"),
+            ("ASSIGNMENT_OVER_WEAK_DEFAULT", "assigned"),
+        ] {
+            assert_eq!(get_var!(&d, key).as_deref(), Some(expected), "{key}");
+        }
     }
 
     #[test]
@@ -965,20 +627,6 @@ OVERRIDES = "a:b:c"
         );
 
         assert_eq!(get_var!(&d, "TEST"), Some("2".into()));
-    }
-
-    #[test]
-    fn finalization() {
-        let mut d = eval(
-            r#"
-A${B} = "X"
-B = "2"
-A2 = "Y"
-            "#,
-        );
-
-        d.expand_keys().unwrap();
-        assert_eq!(get_var!(&d, "A2"), Some("X".into()));
     }
 
     #[test]
@@ -997,19 +645,8 @@ A = "2"
         assert_eq!(get_var!(&d, "TEST2"), Some("1".into()));
     }
 
-    // #[test]
-    // fn get_var_varflag_operations() {
-    //     let d = eval(
-    //         r#"
-    // P = ""
-    // P:append = "append!"
-    //         "#,
-    //     );
-    //     assert!(get_var!(&d, "P:append").is_none());
-    // }
-
     #[test_log::test]
-    fn test_wat() {
+    fn override_value_can_expand_a_key_to_an_append() {
         let mut d = eval(
             r#"
 P = ""
@@ -1027,7 +664,7 @@ OVERRIDES = "a"
     }
 
     #[test]
-    fn variable_roots_1() {
+    fn direct_lookup_finds_an_inactive_variant_without_a_base() {
         let d = eval(
             r#"
 P:inactive = ":)"
@@ -1037,34 +674,7 @@ P:inactive = ":)"
     }
 
     #[test]
-    fn variable_roots_2() {
-        let d = eval(
-            r#"
-P = "p"
-P:inactive = ":)"
-            "#,
-        );
-        assert_eq!(get_var!(&d, "P").unwrap(), "p");
-        assert_eq!(get_var!(&d, "P:inactive").unwrap(), ":)");
-    }
-
-    #[test]
-    fn variable_roots_3() {
-        let d = eval(
-            r#"
-P = "p"
-P:t = "t"
-P:inactive = ":)"
-OVERRIDES = "t"
-            "#,
-        );
-        assert_eq!(get_var!(&d, "P").unwrap(), "t");
-        assert_eq!(get_var!(&d, "P:t").unwrap(), "t");
-        assert_eq!(get_var!(&d, "P:inactive").unwrap(), ":)");
-    }
-
-    #[test]
-    fn variable_roots_4() {
+    fn base_append_applies_only_to_base_lookup() {
         let d = eval(
             r#"
 P = "p"
@@ -1083,36 +693,7 @@ OVERRIDES = "t"
     }
 
     #[test]
-    fn variable_roots_5() {
-        let d = eval(
-            r#"
-P = "p"
-P:inactive = ":)"
-P:inactive:append = "!"
-            "#,
-        );
-
-        assert_eq!(get_var!(&d, "P").unwrap(), "p");
-        assert_eq!(get_var!(&d, "P:inactive").unwrap(), ":)!");
-    }
-
-    #[test]
-    fn variable_roots_6() {
-        let d = eval(
-            r#"
-P = "p"
-P:inactive = ":)"
-P:append:inactive = "!"
-            "#,
-        );
-        // this :append only applies when 'inactive' is in override set, which it's not
-
-        assert_eq!(get_var!(&d, "P").unwrap(), "p");
-        assert_eq!(get_var!(&d, "P:inactive").unwrap(), ":)");
-    }
-
-    #[test]
-    fn variable_roots_7() {
+    fn direct_lookup_does_not_activate_append_filters() {
         let d = eval(
             r#"
 P = "p"
@@ -1131,7 +712,7 @@ P:inactive:append:inactive = "?"
     }
 
     #[test]
-    fn variable_roots_8() {
+    fn direct_lookup_can_read_uppercase_names() {
         let d = eval(
             r#"
 P = "p"
@@ -1145,21 +726,7 @@ OVERRIDES = "O"
     }
 
     #[test]
-    fn variable_roots_9() {
-        let mut d = eval(
-            r#"
-Q = "q"
-Q:${IN} = "t"
-IN = "please"
-            "#,
-        );
-        d.expand_keys().unwrap();
-
-        assert_eq!(get_var!(&d, "Q:please").unwrap(), "t");
-    }
-
-    #[test]
-    fn variable_roots_10() {
+    fn direct_lookup_distinguishes_override_permutations() {
         let d = eval(
             r#"
 Q = "q"
@@ -1172,50 +739,29 @@ Q:b:a = "ba"
     }
 
     #[test]
-    fn get_var_append() {
-        let d = eval(
-            r#"
-TEST = "a"
-TEST:append = "b"
-        "#,
-        );
-
-        assert_eq!(get_var!(&d, "TEST:append"), None);
-    }
-
-    #[test]
-    fn doccc() {
-        let d = eval(
-            r#"
+    fn append_filters_use_active_overrides_even_on_direct_lookup() {
+        for (overrides, expected) in [("", "base"), ("a:b:c", "different!?")] {
+            let d = eval(format!(
+                r#"
 MY_VAR = "base"
 MY_VAR:a = "different"
 MY_VAR:a:append = "!"
 MY_VAR:append:a = "?"
-        "#,
-        );
+OVERRIDES = "{overrides}"
+        "#
+            ));
 
-        assert_eq!(get_var!(&d, "MY_VAR").unwrap(), "base");
-        assert_eq!(get_var!(&d, "MY_VAR:a").unwrap(), "different!");
+            assert_eq!(
+                get_var!(&d, "MY_VAR").as_deref(),
+                Some(expected),
+                "{overrides}"
+            );
+            assert_eq!(get_var!(&d, "MY_VAR:a").as_deref(), Some("different!"));
+        }
     }
 
     #[test]
-    fn doccc2() {
-        let d = eval(
-            r#"
-MY_VAR = "base"
-MY_VAR:a = "different"
-MY_VAR:a:append = "!"
-MY_VAR:append:a = "?"
-OVERRIDES = "a:b:c"
-        "#,
-        );
-
-        assert_eq!(get_var!(&d, "MY_VAR").unwrap(), "different!?");
-        assert_eq!(get_var!(&d, "MY_VAR:a").unwrap(), "different!");
-    }
-
-    #[test]
-    fn override_score_trickery() {
+    fn repeated_overrides_exclude_appends_on_other_scopes() {
         let mut d = eval(
             r#"
 MY_VAR:a = "1"

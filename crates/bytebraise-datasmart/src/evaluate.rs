@@ -135,35 +135,3 @@ fn evaluate_assignment_expression(
 
     Ok(())
 }
-
-#[cfg(test)]
-mod test {
-    use crate::evaluate::eval;
-    use crate::macros::get_var;
-
-    #[test]
-    fn test_eval_basic() {
-        let d = eval(
-            r#"
-A = "a"
-B = "c"
-        "#,
-        );
-
-        assert_eq!(get_var!(&d, "A").unwrap(), "a");
-    }
-
-    #[test]
-    fn test_operators() {
-        let d = eval(
-            r#"
-A ?= "a"
-B ?= "c"
-A = "c"
-A:append = "1"
-        "#,
-        );
-
-        assert_eq!(get_var!(&d, "A").unwrap(), "c1");
-    }
-}

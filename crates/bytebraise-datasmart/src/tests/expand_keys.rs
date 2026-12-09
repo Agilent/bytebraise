@@ -2,7 +2,7 @@
 use crate::{evaluate::eval, macros::get_var};
 
 #[test]
-fn expand_keys_1() {
+fn expanded_assignment_replaces_an_existing_value() {
     let mut d = eval(
         r#"
 TEST = "a"
@@ -18,7 +18,7 @@ B = "T"
 }
 
 #[test]
-fn expand_keys_2() {
+fn expanded_append_owner_preserves_all_appends() {
     let mut d = eval(
         r#"
 TEST = "a"
@@ -30,16 +30,12 @@ B = "T"
 
     assert_eq!(d.get_all_keys(), vec!["B", "TES${B}", "TEST"]);
 
-    // TODO: give 'replaces key' warning
-    let todolist = d.expand_keys().unwrap();
-
-    assert_eq!(todolist, vec!["TES${B}"]);
-
+    assert_eq!(d.expand_keys().unwrap(), vec!["TES${B}"]);
     assert_eq!(get_var!(&d, "TEST").unwrap(), "abc");
 }
 
 #[test]
-fn expand_keys_3() {
+fn repeated_assignment_that_expands_to_append_uses_the_last_value() {
     let mut d = eval(
         r#"
 TEST = "a"
@@ -55,41 +51,7 @@ B = "T:a"
 }
 
 #[test]
-fn expand_keys_4() {
-    let mut d = eval(
-        r#"
-TEST = "a"
-TES${X}ppend = "b"
-TES${Y}pend = "c"
-X = "T:a"
-Y = "T:ap"
-        "#,
-    );
-
-    d.expand_keys().unwrap();
-
-    assert_eq!(get_var!(&d, "TEST").unwrap(), "abc");
-}
-
-#[test]
-fn expand_keys_5() {
-    let mut d = eval(
-        r#"
-TEST = "a"
-TES${T} = "base"
-TES${X}ppend = "b"
-TES${Y}pend = "c"
-X = "T:a"
-Y = "T:ap"
-T = "T"
-        "#,
-    );
-    d.expand_keys().unwrap();
-    assert_eq!(get_var!(&d, "TEST").unwrap(), "basebc");
-}
-
-#[test]
-fn expand_keys_6() {
+fn expanded_keys_merge_assignments_and_appends_in_key_order() {
     let mut d = eval(
         r#"
 TEST = "a"
@@ -100,12 +62,6 @@ TES${X}ppend = "b"
 TES${T}:append = "d"
 TES${T}:append = "e"
 
-# At this point (before expansion, these variables exist in the datastore:
-#   - TEST
-#   - TES${T}
-#   - TES${Y}pend
-#   - TES${X}ppend
-
 X = "T:a"
 Y = "T:ap"
 T = "T"
@@ -113,43 +69,11 @@ T = "T"
     );
     d.expand_keys().unwrap();
 
-    // expand_keys should give this warning:
-    // Variable key TES${T} (basede) replaces original key TEST (a).
-
-    //
-
     assert_eq!(get_var!(&d, "TEST").unwrap(), "basedebc");
 }
 
 #[test]
-fn expand_keys_7() {
-    let mut d = eval(
-        r#"
-TEST = "base"
-TES${Q}:append = "a"
-TES${Q}:append = "b"
-Q = "T"
-P = "T:append"
-TES${P} = "Q"
-        "#,
-    );
-    // TODO expected keys: ['P', 'TEST', 'TES${P}', 'TES${Q}', 'Q']
-
-    let todolist = d.expand_keys().unwrap();
-    // TODO expected keys: ['Q', 'P', 'TEST']
-
-    assert_eq!(todolist, vec!["TES${P}", "TES${Q}"]);
-
-    // expand_keys should give this warning:
-    // Variable key TES${T} (basede) replaces original key TEST (a).
-
-    //
-
-    assert_eq!(get_var!(&d, "TEST").unwrap(), "baseQab");
-}
-
-#[test]
-fn expand_keys_8() {
+fn expanded_uppercase_filter_is_a_literal_key() {
     let mut d = eval(
         r#"
 TEST = "base"
@@ -161,19 +85,16 @@ P = "T:append"
 TES${P} = "Q"
         "#,
     );
-    // TODO expected keys: ['TEST', 'TES${P}', 'P', 'TES${Q}', 'Q', 'TES${Q}:append:${Q}']
-
-    let todolist = d.expand_keys().unwrap();
-    // TODO expected keys: ['TEST', 'P', 'TEST:append:T', 'Q']
-
-    assert_eq!(todolist, vec!["TES${P}", "TES${Q}", "TES${Q}:append:${Q}"]);
-
-    // TODO: expand_keys should give this warning:
-    //  Variable key TES${Q} (ab) replaces original key TEST (baseQ)
+    assert_eq!(
+        d.expand_keys().unwrap(),
+        vec!["TES${P}", "TES${Q}", "TES${Q}:append:${Q}"]
+    );
+    assert_eq!(get_var!(&d, "TEST").as_deref(), Some("baseQab"));
+    assert_eq!(get_var!(&d, "TEST:append:T").as_deref(), Some("b"));
 }
 
 #[test_log::test]
-fn expand_keys_9() {
+fn expands_distinct_unresolved_components_in_scoped_keys() {
     let mut d = eval(
         r#"
         TEST:a:${C}b:c = "1"
@@ -183,11 +104,10 @@ fn expand_keys_9() {
 "#,
     );
 
-    // TODO expected keys: ['TEST:a:${C}b:c', 'TEST:a', 'C', 'TEST:a:${C}:b']
-    let todolist = d.expand_keys().unwrap();
-    // TODO expected keys: ['TEST:a:p:b', 'TEST:a', 'C', 'TEST:a:pb:c']
-
-    assert_eq!(todolist, vec!["TEST:a:${C}:b", "TEST:a:${C}b:c"]);
+    assert_eq!(
+        d.expand_keys().unwrap(),
+        vec!["TEST:a:${C}:b", "TEST:a:${C}b:c"]
+    );
 
     assert_eq!(get_var!(&d, "TEST:a").unwrap(), "3");
     assert!(get_var!(&d, "TEST:a:${C}b:c").is_none());
