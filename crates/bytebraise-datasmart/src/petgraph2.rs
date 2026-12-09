@@ -8,9 +8,9 @@ Implemented:
     - overrides
     - operators
     - string varflags
+    - expansion caching
 
 Major todos:
-    - Caching
     - Non-string data - this should print 3:
         python() {
             d.setVar("TEST2", 1)
@@ -21,6 +21,7 @@ Major todos:
 */
 
 use crate::errors::{DataSmartError, DataSmartResult};
+use crate::expansion_cache::{Dependency, ExpansionCache};
 use crate::keys_iter::KeysIter;
 use crate::macros::get_var;
 use crate::nodes::{ResolvedOperation, Variable};
@@ -46,6 +47,10 @@ use std::fs::File;
 use std::io::Write;
 use std::path::Path;
 use std::sync::LazyLock;
+
+#[cfg(test)]
+#[path = "tests/expansion_cache.rs"]
+mod cache_tests;
 
 // TODO: check for latest version in upstream bitbake
 static VAR_EXPANSION_REGEX: LazyLock<Regex> =
@@ -76,6 +81,7 @@ pub struct DataSmart {
     // Ordinary flags use literal keys, including colons, and can exist without a variable value.
     varflags: FxHashMap<String, FxHashMap<String, VarFlag>>,
     override_registrations: FxHashMap<String, Vec<OverrideRegistration>>,
+    expansion_cache: RefCell<ExpansionCache>,
     expand_state: RefCell<Option<ExpansionState>>,
     active_overrides: RefCell<Option<IndexSet<String>>>,
     inside_compute_overrides: RefCell<()>,
@@ -178,6 +184,7 @@ impl DataSmart {
             vars: FxHashMap::default(),
             varflags: FxHashMap::default(),
             override_registrations: FxHashMap::default(),
+            expansion_cache: RefCell::default(),
             expand_state: RefCell::new(None),
             active_overrides: RefCell::new(None),
             inside_compute_overrides: RefCell::new(()),
@@ -196,6 +203,7 @@ impl DataSmart {
             };
             if !variants.contains(&registration) {
                 variants.push(registration);
+                self.invalidate(Dependency::Variable(parent));
             }
         }
     }
@@ -214,8 +222,55 @@ impl DataSmart {
                 })
             {
                 registrations.remove(index);
+                self.invalidate(Dependency::Variable(parent));
             }
         }
+    }
+
+    fn invalidate(&mut self, key: Dependency<'_>) {
+        if self.expansion_cache.get_mut().invalidate(key) {
+            *self.active_overrides.get_mut() = None;
+        }
+    }
+
+    fn cached_read(
+        &self,
+        key: Dependency<'_>,
+        cacheable: bool,
+        read: impl FnOnce() -> DataSmartResult<Option<String>>,
+    ) -> DataSmartResult<Option<String>> {
+        let mut cache = self.expansion_cache.borrow_mut();
+        cache.observe(key);
+        if !cacheable || self.inside_compute_overrides.try_borrow().is_err() {
+            drop(cache);
+            return read();
+        }
+
+        let node = cache.node(key);
+        if let Some(value) = cache.value(node) {
+            return Ok(value.clone());
+        }
+        drop(cache);
+
+        let value = self.observe_dependencies(node, read)?;
+        self.expansion_cache.borrow_mut().store(node, value.clone());
+        Ok(value)
+    }
+
+    fn observe_dependencies<T>(
+        &self,
+        node: NodeIndex,
+        evaluate: impl FnOnce() -> DataSmartResult<T>,
+    ) -> DataSmartResult<T> {
+        self.expansion_cache.borrow_mut().begin(node);
+        let observation = guard(&self.expansion_cache, |cache| {
+            cache.borrow_mut().finish(false);
+        });
+        let result = evaluate()?;
+        ScopeGuard::into_inner(observation)
+            .borrow_mut()
+            .finish(true);
+        Ok(result)
     }
 
     pub fn dump<P: AsRef<Path>>(&self, path: P) {
@@ -281,17 +336,18 @@ impl DataSmart {
             self.clear_runtime_overrides(&var)?;
         }
 
-        *self.active_overrides.get_mut() = None;
-        self.register_overrides(&stmt_node.lhs.assignment_key());
+        self.invalidate(Dependency::ActiveOverrides);
+        let assignment_key = stmt_node.lhs.assignment_key();
+        self.register_overrides(&assignment_key);
         let base = stmt_node.lhs.var_base.clone();
 
         // Lookup variable base (stem) and create if it doesn't exist
-        let var_entry = self
+        let var_index = *self
             .vars
             .entry(base.to_string())
             .or_insert_with(|| self.ds.add_node(Variable::new(base)));
 
-        let statements = &mut self.ds[*var_entry].statements;
+        let statements = &mut self.ds[var_index].statements;
         if runtime_assignment {
             statements.retain(|stmt| {
                 stmt.lhs.override_scope() != stmt_node.lhs.override_scope()
@@ -305,8 +361,9 @@ impl DataSmart {
         }
 
         statements.push(stmt_node);
+        self.invalidate(Dependency::Variable(&assignment_key));
 
-        Ok(Some(*var_entry))
+        Ok(Some(var_index))
     }
 
     fn clear_runtime_overrides(&mut self, key: &str) -> DataSmartResult<()> {
@@ -344,10 +401,12 @@ impl DataSmart {
     /// Set an ordinary string flag on the exact variable key.
     pub fn set_var_flag(&mut self, var: &str, flag: &str, value: impl Into<String>) {
         self.var_flag_mut(var, flag).value = Some(value.into());
+        self.invalidate(Dependency::VarFlag(var, flag));
     }
 
     pub(crate) fn set_var_flag_weak_default(&mut self, var: &str, flag: &str, value: String) {
         self.var_flag_mut(var, flag).weak_default = Some(value);
+        self.invalidate(Dependency::VarFlag(var, flag));
     }
 
     fn var_flag_mut(&mut self, var: &str, flag: &str) -> &mut VarFlag {
@@ -367,20 +426,26 @@ impl DataSmart {
         no_weak_default: bool,
     ) -> DataSmartResult<Option<String>> {
         // TODO: For BitBake API compatibility, delegate `_content` reads to `get_var`.
-        let Some(flag) = self.varflags.get(var).and_then(|flags| flags.get(flag)) else {
-            return Ok(None);
-        };
+        self.cached_read(
+            Dependency::VarFlag(var, flag),
+            expand && !no_weak_default,
+            || {
+                let Some(flag) = self.varflags.get(var).and_then(|flags| flags.get(flag)) else {
+                    return Ok(None);
+                };
 
-        let weak_default = flag.weak_default.as_deref().filter(|_| !no_weak_default);
-        let Some(value) = flag.value.as_deref().or(weak_default) else {
-            return Ok(None);
-        };
+                let weak_default = flag.weak_default.as_deref().filter(|_| !no_weak_default);
+                let Some(value) = flag.value.as_deref().or(weak_default) else {
+                    return Ok(None);
+                };
 
-        if expand {
-            self.expand(value).map(Some)
-        } else {
-            Ok(Some(value.to_owned()))
-        }
+                if expand {
+                    self.expand(value).map(Some)
+                } else {
+                    Ok(Some(value.to_owned()))
+                }
+            },
+        )
     }
 
     /// Delete an explicitly set flag and its weak default, if any.
@@ -391,6 +456,15 @@ impl DataSmart {
             flags.remove(flag);
             if flags.is_empty() {
                 self.varflags.remove(var);
+            }
+            self.invalidate(Dependency::VarFlag(var, flag));
+        }
+    }
+
+    fn remove_var_flags(&mut self, var: &str) {
+        if let Some(flags) = self.varflags.remove(var) {
+            for flag in flags.keys() {
+                self.invalidate(Dependency::VarFlag(var, flag));
             }
         }
     }
@@ -466,7 +540,7 @@ impl DataSmart {
     #[tracing::instrument(skip(self), ret)]
     pub fn del_var<S: AsRef<str> + Debug>(&mut self, var: S) -> DataSmartResult<()> {
         let var = var.as_ref();
-        self.varflags.remove(var);
+        self.remove_var_flags(var);
 
         let parsed = parse_variable(var);
 
@@ -475,7 +549,8 @@ impl DataSmart {
             return Ok(());
         }
 
-        *self.active_overrides.get_mut() = None;
+        self.invalidate(Dependency::ActiveOverrides);
+        self.invalidate(Dependency::Variable(var));
         self.unregister_overrides(var);
 
         let Some(var_index) = self.vars.get(&parsed.var_base).copied() else {
@@ -517,7 +592,9 @@ impl DataSmart {
             return;
         }
 
-        *self.active_overrides.get_mut() = None;
+        self.invalidate(Dependency::ActiveOverrides);
+        self.invalidate(Dependency::Variable(old));
+        self.invalidate(Dependency::Variable(new));
         if moved_assignment == Some(true) {
             self.register_overrides(&parse_variable(new).assignment_key());
         }
@@ -545,7 +622,7 @@ impl DataSmart {
             self.register_overrides(new);
         }
         self.unregister_overrides(old);
-        self.varflags.remove(old);
+        self.remove_var_flags(old);
     }
 
     // Return whether the moved statements included an assignment to the exact source key.
@@ -606,6 +683,12 @@ impl DataSmart {
             self.ds.remove_node(old_var_index);
         }
 
+        // A destination like TEST:append writes to TEST.
+        let destination_key = new_parsed.assignment_key();
+        if destination_key != new {
+            self.invalidate(Dependency::Variable(&destination_key));
+        }
+
         Some(moved_assignment)
     }
 
@@ -652,6 +735,21 @@ impl DataSmart {
             return Ok(());
         }
 
+        // The lookup that triggered this calculation can already be inside an expansion.
+        let caller_expansion = self.expand_state.take();
+        defer! {
+            self.expand_state.replace(caller_expansion);
+        }
+
+        let override_node = self
+            .expansion_cache
+            .borrow_mut()
+            .node(Dependency::ActiveOverrides);
+        self.expansion_cache.borrow_mut().begin(override_node);
+        defer! {
+            self.expansion_cache.borrow_mut().finish(false);
+        }
+
         // A failed expansion must not leave a provisional override set cached.
         let pending = guard(&self.active_overrides, |active| {
             active.borrow_mut().take();
@@ -680,18 +778,23 @@ impl DataSmart {
         expand: bool,
         no_weak_default: bool,
     ) -> DataSmartResult<Option<String>> {
-        let Some(resolved) = self.resolve_var(var.as_ref(), parsing, no_weak_default)? else {
-            return Ok(None);
-        };
+        let var = var.as_ref();
+        self.cached_read(
+            Dependency::Variable(var),
+            expand && !parsing && !no_weak_default,
+            || {
+                let Some(resolved) = self.resolve_var(var, parsing, no_weak_default)? else {
+                    return Ok(None);
+                };
 
-        if expand {
-            Ok(Some(
-                self.expand_resolved(&resolved.value, resolved.removes)?
-                    .value,
-            ))
-        } else {
-            Ok(Some(resolved.value))
-        }
+                if expand {
+                    self.expand_resolved(&resolved.value, resolved.removes)
+                        .map(|expanded| Some(expanded.value))
+                } else {
+                    Ok(Some(resolved.value))
+                }
+            },
+        )
     }
 
     fn resolve_var(
@@ -714,24 +817,37 @@ impl DataSmart {
             return Ok(None);
         }
 
-        // TODO: only do this if needed, i.e. if any operations with overrides are present
-        self.compute_overrides()?;
+        let var_suffix = parsed.override_scope();
+        let statements = variable.map_or(&[][..], |variable| variable.statements.as_slice());
+        let uses_overrides = !parsing
+            && (registrations.is_some_and(|entries| !entries.is_empty())
+                || statements.iter().any(|statement| {
+                    statement.lhs.override_scope() == var_suffix
+                        && matches!(&statement.lhs.kind, OverrideOperation { filter, .. } if !filter.is_empty())
+                }));
 
-        let override_state = RefCell::borrow(&self.active_overrides);
+        if uses_overrides {
+            self.expansion_cache
+                .borrow_mut()
+                .observe(Dependency::ActiveOverrides);
+            self.compute_overrides()?;
+        }
+        let override_state = self.active_overrides.borrow();
         let empty_overrides = IndexSet::new();
         let override_state = override_state.as_ref().unwrap_or(&empty_overrides);
 
         let override_value = if let Some(registrations) = registrations.filter(|_| !parsing)
             && let Some(target) = select_override(registrations, override_state)
         {
+            self.expansion_cache
+                .borrow_mut()
+                .observe(Dependency::Variable(target));
             // Resolve the selected key with its own overrides and weak default.
             self.resolve_var(target, false, false)?
         } else {
             None
         };
 
-        let var_suffix = parsed.override_scope();
-        let statements = variable.map_or(&[][..], |variable| variable.statements.as_slice());
         let resolved_variable_operations: FifoHeap<ResolvedOperation> = statements
             .iter()
             .filter(|statement| statement.lhs.override_scope() == var_suffix)

@@ -92,6 +92,7 @@
 //!
 pub mod errors;
 pub mod evaluate;
+mod expansion_cache;
 pub mod keys_iter;
 pub mod macros;
 pub(crate) mod nodes;

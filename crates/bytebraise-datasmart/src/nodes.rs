@@ -1,6 +1,5 @@
 use crate::variable_operation::Operator;
 use crate::variable_parser::StatementNode2;
-use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::fmt::{Display, Formatter};
 
@@ -9,7 +8,6 @@ pub(crate) struct Variable {
     pub(crate) name: String,
     // Canonical statement order. Evaluation derives its priority heap from this sequence.
     pub(crate) statements: Vec<StatementNode2>,
-    pub(crate) cached_value: RefCell<Option<String>>,
 }
 
 impl Display for Variable {
@@ -23,7 +21,6 @@ impl Variable {
         Variable {
             name: name.into(),
             statements: Vec::new(),
-            cached_value: RefCell::new(None),
         }
     }
 }
