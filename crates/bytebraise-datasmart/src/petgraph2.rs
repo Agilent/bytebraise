@@ -39,7 +39,7 @@ use petgraph::stable_graph::DefaultIx;
 use regex::{Captures, Regex};
 use scopeguard::{ScopeGuard, defer, guard};
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::fmt::Debug;
 use std::fs::File;
 use std::io::Write;
@@ -684,7 +684,7 @@ impl DataSmart {
 
     #[tracing::instrument(skip_all)]
     pub fn expand_keys(&mut self) -> DataSmartResult<Vec<String>> {
-        let mut todolist = BTreeMap::new();
+        let mut renames = Vec::new();
         for key in self.get_all_keys()? {
             if !key.contains("${") {
                 continue;
@@ -695,13 +695,14 @@ impl DataSmart {
                 continue;
             }
 
-            todolist.insert(key, expanded);
+            renames.push((key, expanded));
         }
 
-        let ret = todolist.keys().cloned().collect_vec();
-        for (old, new) in todolist {
+        let mut old_keys = Vec::with_capacity(renames.len());
+        for (old, new) in renames {
             eprintln!("rename {old} to {new}");
             self.rename_key(&old, &new, false);
+            old_keys.push(old);
         }
 
         // Sanity check: did we actually expand everything?
@@ -714,7 +715,7 @@ impl DataSmart {
             }
         }
 
-        Ok(ret)
+        Ok(old_keys)
     }
 
     fn compute_overrides(&self) -> DataSmartResult<()> {
