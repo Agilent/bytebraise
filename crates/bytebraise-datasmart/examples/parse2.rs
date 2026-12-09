@@ -23,7 +23,7 @@ fn main() -> DataSmartResult<()> {
 
     let parsed = parse_bitbake_from_str(&data);
 
-    println!("{:#?}", &parsed);
+    println!("{parsed:#?}");
 
     let mut d = DataSmart::new();
     evaluate_assignments(&parsed, &mut d)?;

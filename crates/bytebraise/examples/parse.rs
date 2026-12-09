@@ -23,7 +23,7 @@ fn main() {
 
     let parsed = parse_bitbake_from_str(&data);
 
-    println!("{:#?}", &parsed);
+    println!("{parsed:#?}");
 
     let mut d = DataSmart::new();
     parsed.evaluate(&mut d).unwrap();
