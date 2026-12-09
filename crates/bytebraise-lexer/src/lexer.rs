@@ -388,9 +388,9 @@ enum BitbakeLexerState {
 
 #[derive(Debug, PartialEq, Eq)]
 enum LexingPythonDefSubState {
-    ExpectName,
-    ExpectArgs,
-    ExpectBody,
+    Name,
+    Args,
+    Body,
 }
 
 pub struct BitbakeLexer<'input> {
@@ -455,18 +455,18 @@ impl<'input> BitbakeLexer<'input> {
 
             match &mut self.state {
                 BitbakeLexerState::LexingPythonDef(sub_state) => match (&sub_state, c) {
-                    (LexingPythonDefSubState::ExpectName, c) if c.is_alphanumeric() || c == '_' => {
+                    (LexingPythonDefSubState::Name, c) if c.is_alphanumeric() || c == '_' => {
                         let function_name = self.muncher.eat_until_count(|c| *c == '(');
                         self.token = Token {
                             len: function_name.1 - start,
                             kind: TokenKind::PythonDefFunctionName,
                         };
-                        *sub_state = LexingPythonDefSubState::ExpectArgs;
+                        *sub_state = LexingPythonDefSubState::Args;
                     }
-                    (LexingPythonDefSubState::ExpectName, _) => {
+                    (LexingPythonDefSubState::Name, _) => {
                         unimplemented!("TODO error message: {}", c)
                     }
-                    (LexingPythonDefSubState::ExpectArgs, '(') => {
+                    (LexingPythonDefSubState::Args, '(') => {
                         self.muncher.eat_until_count(|c| *c == ')');
                         assert!(self.muncher.eat_close_paren());
                         let end = self.muncher.position();
@@ -474,12 +474,12 @@ impl<'input> BitbakeLexer<'input> {
                             len: end - start,
                             kind: TokenKind::PythonDefFunctionArgs,
                         };
-                        *sub_state = LexingPythonDefSubState::ExpectBody;
+                        *sub_state = LexingPythonDefSubState::Body;
                     }
-                    (LexingPythonDefSubState::ExpectBody, ':') => {
+                    (LexingPythonDefSubState::Body, ':') => {
                         self.token = self._single_char_token(TokenKind::Colon);
                     }
-                    (LexingPythonDefSubState::ExpectBody, _) => {
+                    (LexingPythonDefSubState::Body, _) => {
                         self.token = scan_python_def_body(start, &mut self.muncher);
                         self.state = BitbakeLexerState::Normal;
                     }
@@ -637,7 +637,7 @@ impl<'input> BitbakeLexer<'input> {
                                     }
                                     TokenKind::PythonDefKeyword => {
                                         self.state = BitbakeLexerState::LexingPythonDef(
-                                            LexingPythonDefSubState::ExpectName,
+                                            LexingPythonDefSubState::Name,
                                         )
                                     }
                                     TokenKind::AddTask
