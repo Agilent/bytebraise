@@ -113,7 +113,7 @@ fn override_parents(key: &str) -> impl Iterator<Item = (&str, &str)> {
         })
 }
 
-// BitBake reduces all active override variants together. Distinct scopes can collapse to the same
+// BitBake reduces all active override variants together. Distinct selectors can collapse to the same
 // key, so insertion order and replacement behavior are part of selection semantics.
 fn select_override<'a>(
     registrations: &'a [OverrideRegistration],
@@ -131,28 +131,30 @@ fn select_override<'a>(
         modified = false;
 
         for active_override in active_overrides {
-            let scopes = active.keys().cloned().collect_vec();
-            for scope in scopes {
-                if scope.len() > 1 && scope.last() == Some(active_override) {
-                    let Some(original_scope) = active.shift_remove(&scope) else {
-                        continue;
-                    };
-                    let reduced_scope = scope
-                        .iter()
-                        .enumerate()
-                        .filter(|(index, part)| *index == 0 || *part != active_override)
-                        .map(|(_, part)| part)
-                        .cloned()
-                        .collect();
-                    // IndexMap, like Python's dict, replaces an existing value without moving its
-                    // key. A newly reduced key is appended instead.
-                    active.insert(reduced_scope, original_scope);
-                    modified = true;
-                } else if scope.as_slice() == std::slice::from_ref(active_override)
-                    && let Some(original_scope) = active.shift_remove(&scope)
-                {
-                    selected = Some(original_scope);
+            let selectors = active.keys().cloned().collect_vec();
+            for selector in selectors {
+                if selector.last() != Some(active_override) {
+                    continue;
                 }
+                let Some(target_key) = active.shift_remove(&selector) else {
+                    continue;
+                };
+
+                if selector.len() == 1 {
+                    selected = Some(target_key);
+                    continue;
+                }
+
+                let reduced_selector = selector
+                    .into_iter()
+                    .enumerate()
+                    .filter_map(|(index, part)| {
+                        (index == 0 || &part != active_override).then_some(part)
+                    })
+                    .collect();
+                // Replacing a selector keeps its position. A new selector is appended.
+                active.insert(reduced_selector, target_key);
+                modified = true;
             }
         }
     }
