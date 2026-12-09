@@ -4,7 +4,6 @@ description = "BitBake lexer for bytebraise"
 version = "0.1.0"
 
 edition.workspace = true
-homepage.workspace = true
 repository.workspace = true
 authors.workspace = true
 license.workspace = true

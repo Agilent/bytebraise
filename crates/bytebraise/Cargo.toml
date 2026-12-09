@@ -4,7 +4,6 @@ description = "Proof-of-concept experiment to see how much of BitBake can be imp
 version = "0.1.4"
 
 edition.workspace = true
-homepage.workspace = true
 repository.workspace = true
 authors.workspace = true
 license.workspace = true
