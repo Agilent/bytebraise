@@ -19,10 +19,8 @@ static SETVAR_REGEX: LazyLock<Regex> = LazyLock::new(|| {
 pub(crate) struct StatementNode2 {
     pub(crate) lhs: VariableExpression,
     pub(crate) operator: NormalOperator,
-    /// Value assigned in the statement, possibly modified depending on combinations of operators.
+    /// Value to apply after accounting for combined operators.
     pub(crate) rhs: String,
-    /// Raw value, without taking into account operators
-    pub(crate) raw_rhs: String,
 }
 
 impl StatementNode2 {
@@ -159,13 +157,11 @@ pub(crate) fn parse_statement<V: AsRef<str>>(
     value: String,
 ) -> Option<StatementNode2> {
     let variable_expression = parse_variable(var);
-    let mut cooked_value = value.clone();
 
-    // Need to cook the value (RHS) for certain combinations of operators
-    if let OverrideOperation {
+    let rhs = if let OverrideOperation {
         operator: override_operator,
         ..
-    } = &variable_expression.kind
+    } = variable_expression.kind
     {
         // TODO: BitBake gives a warning when mixing these operators
         match normal_operator {
@@ -176,23 +172,23 @@ pub(crate) fn parse_statement<V: AsRef<str>>(
                 // observable, since you can't do `getVar("TEST:remove")`. So just ignore.
                 return None;
             }
-            NormalOperator::PlusEqual if *override_operator != OverrideOperator::Remove => {
-                // 'remove' is whitespace delimited, so don't bother adding space.
-                cooked_value = format!(" {value}");
+            // The remove operator splits its operands on whitespace.
+            NormalOperator::PlusEqual if override_operator != OverrideOperator::Remove => {
+                format!(" {value}")
             }
-            NormalOperator::EqualPlus if *override_operator != OverrideOperator::Remove => {
-                // 'remove' is whitespace delimited, so don't bother adding space.
-                cooked_value = format!("{value} ");
+            NormalOperator::EqualPlus if override_operator != OverrideOperator::Remove => {
+                format!("{value} ")
             }
-            _ => { /* everything else is handled no differently */ }
+            _ => value,
         }
-    }
+    } else {
+        value
+    };
 
     Some(StatementNode2 {
         lhs: variable_expression,
-        rhs: cooked_value,
         operator: normal_operator,
-        raw_rhs: value,
+        rhs,
     })
 }
 
