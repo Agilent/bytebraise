@@ -6,7 +6,7 @@ use regex::Regex;
 use std::borrow::Cow;
 use std::sync::LazyLock;
 
-static BITBAKE_OVERRIDE_REGEX: LazyLock<Regex> =
+pub(crate) static BITBAKE_OVERRIDE_REGEX: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[a-z0-9]+").unwrap());
 
 static SETVAR_REGEX: LazyLock<Regex> = LazyLock::new(|| {
@@ -47,6 +47,12 @@ pub(crate) struct VariableExpression {
 }
 
 impl VariableExpression {
+    pub(crate) fn assignment_key(&self) -> String {
+        std::iter::once(&self.var_base)
+            .chain(self.override_scope())
+            .join(":")
+    }
+
     pub(crate) fn override_string(&self) -> String {
         self.kind.override_string()
     }

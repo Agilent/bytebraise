@@ -68,37 +68,89 @@ TEST:a:remove:b = "scoped"
 }
 
 #[test]
-fn rename_preserves_matching_text_in_scope() {
-    let mut d = eval(
-        r#"
+fn rename_replaces_matching_text_and_keeps_override_registrations() {
+    for (overrides, expected, keys) in [
+        ("", None, vec!["OVERRIDES", "bar:bar"]),
+        ("foo", Some("value"), vec!["OVERRIDES", "bar", "bar:bar"]),
+        ("bar", Some("value"), vec!["OVERRIDES", "bar", "bar:bar"]),
+    ] {
+        let mut d = eval(format!(
+            r#"
 foo:foo = "value"
-    "#,
-    );
+OVERRIDES = "{overrides}"
+    "#
+        ));
 
-    d.rename_var("foo", "bar").unwrap();
+        d.rename_var("foo", "bar").unwrap();
 
-    // BitBake's global str.replace produces bar:bar. Bytebraise only renames the
-    // parsed variable base, leaving the semantically separate override scope intact.
-    assert_eq!(d.get_all_keys(), vec!["bar:foo"]);
-    assert_eq!(get_var!(&d, "bar:foo").unwrap(), "value");
+        assert_eq!(d.get_all_keys(), keys);
+        assert_eq!(get_var!(&d, "bar:foo"), None);
+        assert_eq!(get_var!(&d, "bar:bar").as_deref(), Some("value"));
+        assert_eq!(get_var!(&d, "bar").as_deref(), expected);
+    }
 }
 
 #[test]
-fn rename_preserves_matching_text_in_operation_scope_and_filter() {
+fn rename_replaces_operation_owner_and_preserves_filter() {
+    for (overrides, base, variant) in [
+        ("foo", " appended", Some(" appended")),
+        ("bar", "base", None),
+    ] {
+        let mut d = eval(format!(
+            r#"
+foo = "base"
+foo:foo:append:foo = " appended"
+OVERRIDES = "{overrides}"
+    "#
+        ));
+
+        d.rename_var("foo", "bar").unwrap();
+
+        assert_eq!(d.get_all_keys(), vec!["OVERRIDES", "bar", "bar:bar"]);
+        assert_eq!(get_var!(&d, "bar:foo"), None);
+        assert_eq!(get_var!(&d, "bar:bar").as_deref(), variant);
+        assert_eq!(get_var!(&d, "bar").as_deref(), Some(base));
+    }
+}
+
+#[test]
+fn recursive_rename_uses_the_registrations_of_each_source_key() {
     let mut d = eval(
         r#"
 foo = "base"
-foo:foo:append:foo = " appended"
+foo:a = "parent"
+foo:a:foo = "child"
 OVERRIDES = "foo"
     "#,
     );
 
     d.rename_var("foo", "bar").unwrap();
 
-    // Unlike BitBake's textual rename, keep the operation's parsed scope and filter;
-    // they describe when the operation applies and are not part of the variable name.
-    assert_eq!(get_var!(&d, "bar").unwrap(), " appended");
-    assert_eq!(d.get_all_keys(), vec!["OVERRIDES", "bar", "bar:foo"]);
+    assert_eq!(
+        d.get_all_keys(),
+        vec!["OVERRIDES", "bar", "bar:a", "bar:a:foo"]
+    );
+    assert_eq!(get_var!(&d, "bar").as_deref(), Some("base"));
+    assert_eq!(get_var!(&d, "bar:a").as_deref(), Some("child"));
+    assert_eq!(get_var!(&d, "bar:a:foo").as_deref(), Some("child"));
+}
+
+#[test]
+fn rename_again_keeps_the_original_selector() {
+    let mut d = eval(
+        r#"
+foo:foo = "value"
+OVERRIDES = "foo"
+    "#,
+    );
+
+    d.rename_var("foo", "bar").unwrap();
+    d.rename_var("bar", "BAZ").unwrap();
+
+    assert_eq!(d.get_all_keys(), vec!["BAZ", "BAZ:BAZ", "OVERRIDES"]);
+    assert_eq!(get_var!(&d, "bar"), None);
+    assert_eq!(get_var!(&d, "BAZ").as_deref(), Some("value"));
+    assert_eq!(get_var!(&d, "BAZ:BAZ").as_deref(), Some("value"));
 }
 
 #[test]

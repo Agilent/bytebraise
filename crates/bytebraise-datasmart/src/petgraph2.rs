@@ -27,7 +27,7 @@ use crate::macros::{get_var, set_var_ex};
 use crate::nodes::{OperationScope, ResolvedOperation, Variable};
 use crate::variable_operation::{NormalOperator, Operator, OverrideOperator};
 use crate::variable_parser::VariableExpressionKind::{Assignment, OverrideOperation};
-use crate::variable_parser::{parse_statement, parse_variable};
+use crate::variable_parser::{BITBAKE_OVERRIDE_REGEX, parse_statement, parse_variable};
 use anyhow::bail;
 use bytebraise_util::fifo_heap::FifoHeap;
 use bytebraise_util::split::{replace_all, split_filter_empty, split_keep};
@@ -75,28 +75,45 @@ impl ExpansionState {
 pub struct DataSmart {
     ds: StableGraph<Variable, ()>,
     vars: FxHashMap<String, NodeIndex<DefaultIx>>,
+    override_registrations: FxHashMap<String, OverrideRegistrations>,
     expand_state: RefCell<Option<ExpansionState>>,
     active_overrides: RefCell<Option<IndexSet<String>>>,
     inside_compute_overrides: RefCell<()>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct OverrideRegistration {
+    key: String,
+    selector: Vec<String>,
+}
+
+#[derive(Debug, Default)]
+struct OverrideRegistrations {
+    variants: Vec<OverrideRegistration>,
+    // A copied list can point to keys that no longer have the selector in their name.
+    renamed: bool,
+}
+
+fn override_parents(key: &str) -> impl Iterator<Item = (&str, &str)> {
+    key.match_indices(':')
+        .rev()
+        .map(|(index, _)| (&key[..index], &key[index + 1..]))
+        .take_while(|(parent, selector)| {
+            !parent.is_empty() && BITBAKE_OVERRIDE_REGEX.is_match(selector)
+        })
+}
+
 // BitBake reduces all active override variants together. Distinct scopes can collapse to the same
 // key, so insertion order and replacement behavior are part of selection semantics.
-fn select_override_scope(variable: &Variable, active_overrides: &IndexSet<String>) -> Vec<String> {
-    let mut active = IndexMap::<Vec<String>, Vec<String>>::new();
+fn select_override<T>(
+    candidates: impl Iterator<Item = (Vec<String>, T)>,
+    active_overrides: &IndexSet<String>,
+) -> Option<T> {
+    let mut active: IndexMap<_, _> = candidates
+        .filter(|(scope, _)| scope.iter().all(|part| active_overrides.contains(part)))
+        .collect();
 
-    for statement in &variable.statements {
-        let scope = statement.lhs.override_scope();
-        if !scope.is_empty()
-            && scope
-                .iter()
-                .all(|override_name| active_overrides.contains(override_name))
-        {
-            active.insert(scope.to_vec(), scope.to_vec());
-        }
-    }
-
-    let mut selected = Vec::new();
+    let mut selected = None;
     let mut modified = true;
     while modified {
         modified = false;
@@ -122,7 +139,7 @@ fn select_override_scope(variable: &Variable, active_overrides: &IndexSet<String
                 } else if scope.as_slice() == std::slice::from_ref(active_override)
                     && let Some(original_scope) = active.shift_remove(&scope)
                 {
-                    selected = original_scope;
+                    selected = Some(original_scope);
                 }
             }
         }
@@ -143,16 +160,50 @@ impl Default for DataSmart {
     }
 }
 
-static OVERRIDE_REGEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\w+$").unwrap());
-
 impl DataSmart {
     pub fn new() -> DataSmart {
         DataSmart {
             ds: StableGraph::new(),
             vars: FxHashMap::default(),
+            override_registrations: FxHashMap::default(),
             expand_state: RefCell::new(None),
             active_overrides: RefCell::new(None),
             inside_compute_overrides: RefCell::new(()),
+        }
+    }
+
+    fn register_overrides(&mut self, key: &str) {
+        for (parent, selector) in override_parents(key) {
+            let variants = &mut self
+                .override_registrations
+                .entry(parent.to_owned())
+                .or_default()
+                .variants;
+            let registration = OverrideRegistration {
+                key: key.to_owned(),
+                selector: split_overrides(selector),
+            };
+            if !variants.contains(&registration) {
+                variants.push(registration);
+            }
+        }
+    }
+
+    fn unregister_overrides(&mut self, key: &str) {
+        self.override_registrations.remove(key);
+        for (parent, selector) in override_parents(key) {
+            if let Some(registrations) = self.override_registrations.get_mut(parent)
+                && let Some(index) = registrations.variants.iter().position(|entry| {
+                    entry.key == key
+                        && entry
+                            .selector
+                            .iter()
+                            .map(String::as_str)
+                            .eq(selector.split(':'))
+                })
+            {
+                registrations.variants.remove(index);
+            }
         }
     }
 
@@ -204,6 +255,7 @@ impl DataSmart {
         let var = var.into();
 
         let stmt_node = parse_statement(&var, normal_operator, value.into())?;
+        self.register_overrides(&stmt_node.lhs.assignment_key());
         let base = stmt_node.lhs.var_base.clone();
         let lhs_cloned = stmt_node.lhs.clone();
 
@@ -323,6 +375,7 @@ impl DataSmart {
 
     #[tracing::instrument(skip(self), ret)]
     pub fn del_var<S: AsRef<str> + Debug>(&mut self, var: S) -> DataSmartResult<()> {
+        let var = var.as_ref();
         let parsed = parse_variable(var);
 
         // In bitbake, delVar with an override operation doesn't work:
@@ -332,6 +385,7 @@ impl DataSmart {
             return Ok(());
         }
 
+        self.unregister_overrides(var);
         eprintln!("lookup: {:?}", &parsed);
 
         let Some(var_index) = self.vars.get(&parsed.var_base).copied() else {
@@ -365,46 +419,98 @@ impl DataSmart {
             bail!("Calling renameVar with equivalent keys {old} is invalid");
         }
 
+        self.rename_key(old, new, true);
+        Ok(())
+    }
+
+    fn rename_key(&mut self, old: &str, new: &str, recurse: bool) {
+        if old == new {
+            return;
+        }
+
+        let registrations = self
+            .override_registrations
+            .get(old)
+            .map(|registrations| registrations.variants.clone());
+        let moved_assignment = self.move_statements(old, new);
+        if moved_assignment.is_none() && registrations.is_none() {
+            return;
+        }
+
+        if moved_assignment == Some(true) {
+            self.register_overrides(&parse_variable(new).assignment_key());
+        }
+
+        if let Some(registrations) = registrations {
+            self.override_registrations.insert(
+                new.to_owned(),
+                OverrideRegistrations {
+                    variants: Vec::new(),
+                    renamed: true,
+                },
+            );
+            for entry in registrations {
+                let destination = entry.key.replace(old, new);
+                self.override_registrations
+                    .entry(new.to_owned())
+                    .or_insert_with(|| OverrideRegistrations {
+                        variants: Vec::new(),
+                        renamed: true,
+                    })
+                    .variants
+                    .push(OverrideRegistration {
+                        key: destination.clone(),
+                        selector: entry.selector,
+                    });
+
+                if recurse {
+                    self.rename_key(&entry.key, &destination, true);
+                }
+            }
+        }
+
+        if moved_assignment != Some(true) {
+            self.register_overrides(new);
+        }
+        self.unregister_overrides(old);
+    }
+
+    // Return whether the moved statements included an assignment to the exact source key.
+    fn move_statements(&mut self, old: &str, new: &str) -> Option<bool> {
         let old_parsed = parse_variable(old);
         let new_parsed = parse_variable(new);
 
         // Override operations belong to their base variable; they are not standalone keys.
         if matches!(old_parsed.kind, OverrideOperation { .. }) {
-            return Ok(());
+            return None;
         }
 
         let old_base = &old_parsed.var_base;
         let new_base = &new_parsed.var_base;
 
-        let old_var_index = match self.vars.get(old_base) {
-            Some(&idx) => idx,
-            None => return Ok(()),
-        };
+        let old_var_index = *self.vars.get(old_base)?;
 
-        let old_statements =
-            std::mem::take(&mut self.ds.node_weight_mut(old_var_index).unwrap().statements);
-        let mut remaining_statements = Vec::with_capacity(old_statements.len());
-        let mut statements_to_move = Vec::new();
-
-        for mut stmt in old_statements {
-            if let Some(new_lhs) = stmt.lhs.replace_assignment_prefix(&old_parsed, &new_parsed) {
-                stmt.lhs = new_lhs;
-                statements_to_move.push(stmt);
-            } else {
-                remaining_statements.push(stmt);
-            }
-        }
+        let old_statements = &mut self.ds[old_var_index].statements;
+        let mut moved_assignment = false;
+        let statements_to_move: Vec<_> = old_statements
+            .extract_if(.., |stmt| {
+                stmt.lhs.override_scope() == old_parsed.override_scope()
+            })
+            .map(|mut stmt| {
+                moved_assignment |= !stmt.is_override_operation();
+                stmt.lhs = stmt
+                    .lhs
+                    .replace_assignment_prefix(&old_parsed, &new_parsed)
+                    .unwrap();
+                stmt
+            })
+            .collect();
 
         if statements_to_move.is_empty() {
-            self.ds.node_weight_mut(old_var_index).unwrap().statements = remaining_statements;
-            return Ok(());
+            return None;
         }
 
-        let moving_a_base_assignment = statements_to_move
-            .iter()
-            .any(|stmt| matches!(&stmt.lhs.kind, Assignment { scope } if scope.is_empty()));
-        let old_is_empty = remaining_statements.is_empty();
-        self.ds.node_weight_mut(old_var_index).unwrap().statements = remaining_statements;
+        let old_is_empty = old_statements.is_empty();
 
         let new_var_index = match self.vars.get(new_base) {
             Some(&idx) => idx,
@@ -415,10 +521,10 @@ impl DataSmart {
             }
         };
         let destination = self.ds.node_weight_mut(new_var_index).unwrap();
-        if moving_a_base_assignment {
-            destination
-                .statements
-                .retain(|stmt| !matches!(&stmt.lhs.kind, Assignment { scope } if scope.is_empty()));
+        if moved_assignment && let Assignment { scope } = &new_parsed.kind {
+            destination.statements.retain(|stmt| {
+                !matches!(&stmt.lhs.kind, Assignment { scope: existing } if existing == scope)
+            });
         }
         destination.statements.extend(statements_to_move);
 
@@ -427,7 +533,7 @@ impl DataSmart {
             self.ds.remove_node(old_var_index);
         }
 
-        Ok(())
+        Some(moved_assignment)
     }
 
     #[tracing::instrument(skip_all)]
@@ -446,21 +552,10 @@ impl DataSmart {
             todolist.insert(key, expanded);
         }
 
-        let ret = todolist.keys().cloned().sorted().collect_vec();
-        while !todolist.is_empty() {
-            let old = todolist
-                .keys()
-                .find(|key| {
-                    let descendant_prefix = format!("{key}:");
-                    !todolist
-                        .keys()
-                        .any(|candidate| candidate.starts_with(&descendant_prefix))
-                })
-                .unwrap()
-                .clone();
-            let new = todolist.remove(&old).unwrap();
+        let ret = todolist.keys().cloned().collect_vec();
+        for (old, new) in todolist {
             eprintln!("rename {old} to {new}");
-            self.rename_var(old, new)?;
+            self.rename_key(&old, &new, false);
         }
 
         // Sanity check: did we actually expand everything?
@@ -514,6 +609,7 @@ impl DataSmart {
         expand: bool,
         no_weak_default: bool,
     ) -> Option<String> {
+        let var = var.as_ref();
         let parsed = parse_variable(var);
 
         // If an override-style operator is present, then it will never match so return None
@@ -522,8 +618,14 @@ impl DataSmart {
             return None;
         }
 
-        // Lookup the variable, otherwise return None
-        let var_entry = self.vars.get(&parsed.var_base)?;
+        let variable = self.vars.get(&parsed.var_base).map(|idx| &self.ds[*idx]);
+        let renamed_overrides = self
+            .override_registrations
+            .get(var)
+            .filter(|registrations| registrations.renamed);
+        if variable.is_none() && renamed_overrides.is_none() {
+            return None;
+        }
 
         // TODO: only do this if needed, i.e. if any operations with overrides are present
         // TODO: this method doesn't handle re-computing overrides!
@@ -534,6 +636,17 @@ impl DataSmart {
             Some(state) => Cow::Borrowed(state),
             None => Cow::Owned(IndexSet::new()),
         };
+
+        let renamed_value = renamed_overrides
+            .filter(|_| !parsing)
+            .and_then(|registrations| {
+                let candidates = registrations
+                    .variants
+                    .iter()
+                    .map(|entry| (entry.selector.clone(), entry.key.as_str()));
+                let target = select_override(candidates, &override_state)?;
+                self.get_var(target, false, false, no_weak_default)
+            });
 
         // The union of active overrides with whatever overrides were provided in the
         // direct-variant lookup. This is only used for override-scoped operators.
@@ -551,22 +664,26 @@ impl DataSmart {
             )
         };
 
-        let variable = self.ds.node_weight(*var_entry).unwrap();
-        let selected_scope = if var_suffix.is_empty() {
-            select_override_scope(variable, &override_selection_context)
+        let statements = variable.map_or(&[][..], |variable| variable.statements.as_slice());
+        let selected_scope = if var_suffix.is_empty() && renamed_overrides.is_none() {
+            let candidates = statements
+                .iter()
+                .map(|stmt| stmt.lhs.override_scope())
+                .filter(|scope| !scope.is_empty())
+                .map(|scope| (scope.to_vec(), scope));
+            select_override(candidates, &override_state).unwrap_or_default()
         } else {
-            var_suffix.to_vec()
+            var_suffix
         };
 
         // The winning scope is selected globally above. Scores only order the operations that
         // belong to that scope and the unqualified deferred operations that also apply to it.
-        let resolved_variable_operations: FifoHeap<ResolvedOperation> = variable
-            .statements
+        let resolved_variable_operations: FifoHeap<ResolvedOperation> = statements
             .iter()
             .filter_map(|statement| {
                 let stmt_scope = statement.lhs.kind.override_scope();
                 let is_override_operation = statement.is_override_operation();
-                let scope = if stmt_scope == selected_scope.as_slice() {
+                let scope = if stmt_scope == selected_scope {
                     OperationScope::Selected
                 } else if var_suffix.is_empty() && is_override_operation && stmt_scope.is_empty() {
                     OperationScope::Unqualified
@@ -576,6 +693,9 @@ impl DataSmart {
 
                 // If in parsing mode, filter out override operators
                 if parsing && is_override_operation {
+                    return None;
+                }
+                if renamed_value.is_some() && !is_override_operation {
                     return None;
                 }
 
@@ -597,7 +717,6 @@ impl DataSmart {
         dbg!(&resolved_variable_operations);
 
         let mut operations = resolved_variable_operations.into_iter();
-        let start = operations.next()?.stmt;
 
         #[derive(Debug)]
         enum RetValue {
@@ -622,17 +741,22 @@ impl DataSmart {
             }
         }
 
-        let mut ret = match start.resolved_operator() {
-            Operator::Normal(NormalOperator::WeakDefault) => {
-                RetValue::WeakDefault(start.rhs.clone())
+        let mut ret = if let Some(value) = renamed_value {
+            RetValue::Eager(value)
+        } else {
+            let start = operations.next()?.stmt;
+            match start.resolved_operator() {
+                Operator::Normal(NormalOperator::WeakDefault) => {
+                    RetValue::WeakDefault(start.rhs.clone())
+                }
+                Operator::Normal(NormalOperator::PlusEqual) => {
+                    RetValue::Eager(format!(" {}", start.rhs))
+                }
+                Operator::Normal(NormalOperator::EqualPlus) => {
+                    RetValue::Eager(format!("{} ", start.rhs))
+                }
+                _ => RetValue::Eager(start.rhs.clone()),
             }
-            Operator::Normal(NormalOperator::PlusEqual) => {
-                RetValue::Eager(format!(" {}", start.rhs))
-            }
-            Operator::Normal(NormalOperator::EqualPlus) => {
-                RetValue::Eager(format!("{} ", start.rhs))
-            }
-            _ => RetValue::Eager(start.rhs.clone()),
         };
 
         eprintln!("start value for get {:?} = {:?} ", parsed, ret,);
@@ -701,39 +825,37 @@ impl DataSmart {
         Some(ret.into())
     }
 
-    // TODO: this should return in insertion order, like BitBake?
-    //  can use IndexMap instead of FxHashMap
     pub fn get_all_keys(&self) -> Vec<String> {
-        let mut ret = HashSet::new();
-
         self.compute_overrides().unwrap();
 
         let override_state = RefCell::borrow(&self.active_overrides);
-        let override_state = match override_state.as_ref() {
-            Some(state) => Cow::Borrowed(state),
-            None => Cow::Owned(IndexSet::new()),
-        };
+        let mut keys: HashSet<_> = self
+            .ds
+            .node_weights()
+            .flat_map(|variable| &variable.statements)
+            .map(|stmt| stmt.lhs.assignment_key())
+            .collect();
 
-        for (name, var_index) in &self.vars {
-            for stmt in &self.ds.node_weight(*var_index).unwrap().statements {
-                let scope = stmt.lhs.override_scope().to_vec();
-                let mut parts = vec![name.clone()];
-                parts.extend(scope);
-                ret.insert(parts.join(":"));
-
-                // Lop off parts of the scope until we find one that isn't active
-                while let Some(last) = parts.last()
-                    && override_state.contains(last)
-                    // BitBake treats A:${Q} as a var called 'A:${Q}'
-                    && OVERRIDE_REGEX.is_match(last)
-                {
-                    parts.pop();
-                    ret.insert(parts.join(":"));
-                }
-            }
+        if let Some(active_overrides) = override_state.as_ref() {
+            keys.extend(
+                self.override_registrations
+                    .iter()
+                    .filter_map(|(key, registrations)| {
+                        registrations
+                            .variants
+                            .iter()
+                            .any(|entry| {
+                                entry
+                                    .selector
+                                    .iter()
+                                    .all(|part| active_overrides.contains(part))
+                            })
+                            .then(|| key.clone())
+                    }),
+            );
         }
 
-        ret.into_iter().sorted().collect_vec()
+        keys.into_iter().sorted().collect_vec()
     }
 
     pub fn keys(&self) -> KeysIter {
