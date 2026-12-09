@@ -685,7 +685,7 @@ impl DataSmart {
                         }
                     }
                 },
-                Operator::Override(override_operator) if !parsing => match override_operator {
+                Operator::Override(override_operator) => match override_operator {
                     OverrideOperator::Remove => {
                         // TODO: aggregate all removes and do it in one shot?
                         let mut removes: HashSet<String> = HashSet::new();
@@ -700,9 +700,6 @@ impl DataSmart {
                         ret = RetValue::Eager(format!("{}{}", op.stmt.rhs, ret.as_ref()));
                     }
                 },
-                _ => {
-                    // ignore
-                }
             }
         }
 
