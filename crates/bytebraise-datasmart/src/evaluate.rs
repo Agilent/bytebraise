@@ -1,5 +1,4 @@
 use crate::errors::DataSmartResult;
-use crate::macros::{set_var, set_var_ex};
 use crate::petgraph2::DataSmart;
 use crate::variable_operation::NormalOperator;
 use bytebraise_syntax::parser::parse_bitbake_from_str;
@@ -42,103 +41,31 @@ impl Evaluate for RootItem {
 }
 
 impl Evaluate for Assignment {
-    fn evaluate(&self, d: &mut DataSmart) -> DataSmartResult<()> {
-        evaluate_assignment_expression(d, self, false)
+    fn evaluate(&self, data: &mut DataSmart) -> DataSmartResult<()> {
+        let ident = self.left();
+        let key = ident.identifier().syntax().text().to_string();
+        let rhs = self.right().value().to_string();
+        let operator = self.op().syntax().kind();
+
+        if let Some(flag) = ident.varflag() {
+            return evaluate_flag_assignment(data, &key, flag.value(), operator, rhs);
+        }
+
+        let operator = match operator {
+            SyntaxKind::Equals => NormalOperator::Assign,
+            SyntaxKind::WeakEquals => NormalOperator::WeakDefault,
+            SyntaxKind::DefaultEquals => NormalOperator::Default,
+            SyntaxKind::EqualsDot => NormalOperator::EqualDot,
+            SyntaxKind::DotEquals => NormalOperator::DotEqual,
+            SyntaxKind::PlusEquals => NormalOperator::PlusEqual,
+            SyntaxKind::EqualsPlus => NormalOperator::EqualPlus,
+            SyntaxKind::ColonEquals => unimplemented!("TODO :="),
+            _ => unreachable!(),
+        };
+
+        data.set_var_ex(key, rhs, true, operator)?;
+        Ok(())
     }
-}
-
-fn evaluate_assignment_expression(
-    data: &mut DataSmart,
-    expr: &Assignment,
-    is_exported: bool,
-) -> DataSmartResult<()> {
-    let ident = expr.left();
-    let key = ident.identifier().syntax().text().to_string();
-    let assigned_value = expr.right().value().to_string();
-
-    if is_exported {
-        unimplemented!();
-        // TODO literal 1, not string "1"
-        // data.set_var_flag(&key, "export", "1")?;
-    }
-
-    if let Some(flag) = ident.varflag() {
-        return evaluate_flag_assignment(
-            data,
-            &key,
-            flag.value(),
-            expr.op().syntax().kind(),
-            assigned_value,
-        );
-    }
-
-    match expr.op().syntax().kind() {
-        SyntaxKind::Equals => {
-            set_var!(data, key, assigned_value, parsing = true)?;
-        }
-        SyntaxKind::WeakEquals => {
-            set_var_ex!(
-                data,
-                key,
-                assigned_value,
-                operator = NormalOperator::WeakDefault,
-                parsing = true
-            )?;
-        }
-        SyntaxKind::DefaultEquals => {
-            set_var_ex!(
-                data,
-                key,
-                assigned_value,
-                operator = NormalOperator::Default,
-                parsing = true
-            )?;
-        }
-        SyntaxKind::EqualsDot => {
-            set_var_ex!(
-                data,
-                key,
-                assigned_value,
-                operator = NormalOperator::EqualDot,
-                parsing = true
-            )?;
-        }
-        SyntaxKind::DotEquals => {
-            set_var_ex!(
-                data,
-                key,
-                assigned_value,
-                operator = NormalOperator::DotEqual,
-                parsing = true
-            )?;
-        }
-        SyntaxKind::PlusEquals => {
-            set_var_ex!(
-                data,
-                key,
-                assigned_value,
-                operator = NormalOperator::PlusEqual,
-                parsing = true
-            )?;
-        }
-        SyntaxKind::EqualsPlus => {
-            set_var_ex!(
-                data,
-                key,
-                assigned_value,
-                operator = NormalOperator::EqualPlus,
-                parsing = true
-            )?;
-        }
-        SyntaxKind::ColonEquals => {
-            unimplemented!("TODO :=");
-            //let current_value = data.get_var(&key);
-            //data.set_var(key, current_value);
-        }
-        _ => unreachable!(),
-    };
-
-    Ok(())
 }
 
 fn evaluate_flag_assignment(

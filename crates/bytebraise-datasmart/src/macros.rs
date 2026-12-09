@@ -35,5 +35,3 @@ default_args! {
 }
 
 pub(crate) use get_var;
-pub(crate) use set_var;
-pub(crate) use set_var_ex;
