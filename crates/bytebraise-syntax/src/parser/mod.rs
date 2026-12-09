@@ -1,3 +1,4 @@
-pub mod parser;
+pub mod bitbake;
 
-pub use parser::parse_bitbake_from_str;
+pub use bitbake as parser;
+pub use bitbake::parse_bitbake_from_str;

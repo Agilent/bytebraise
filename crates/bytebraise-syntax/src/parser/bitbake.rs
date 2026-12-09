@@ -336,7 +336,7 @@ pub fn parse_bitbake_from_str(input: &str) -> Root {
 #[cfg(test)]
 mod test {
 
-    use crate::parser::parser::parse_bitbake_from_str;
+    use super::parse_bitbake_from_str;
 
     use crate::syntax::ast::AstNode;
 
