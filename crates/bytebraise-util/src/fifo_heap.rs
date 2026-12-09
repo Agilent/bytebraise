@@ -1,5 +1,5 @@
 use std::collections::BTreeSet;
-use std::ops::Bound;
+use std::ops::RangeFull;
 
 #[derive(Clone, Debug)]
 pub struct FifoHeap<T> {
@@ -56,11 +56,7 @@ impl<T: Ord> FifoHeap<T> {
     where
         F: FnMut(&T) -> bool,
     {
-        let inner = self
-            .heap
-            .extract_if((Bound::Unbounded, Bound::Unbounded), move |(val, _)| {
-                pred(val)
-            });
+        let inner = self.heap.extract_if(.., move |(val, _)| pred(val));
 
         ExtractIf { inner }
     }
@@ -131,12 +127,7 @@ where
     T: Ord,
     F: FnMut(&(T, usize)) -> bool,
 {
-    inner: std::collections::btree_set::ExtractIf<
-        'a,
-        (T, usize),
-        (Bound<(T, usize)>, Bound<(T, usize)>),
-        F,
-    >,
+    inner: std::collections::btree_set::ExtractIf<'a, (T, usize), RangeFull, F>,
 }
 
 impl<'a, T, F> Iterator for ExtractIf<'a, T, F>
