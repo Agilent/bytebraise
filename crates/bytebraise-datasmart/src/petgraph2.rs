@@ -649,11 +649,16 @@ impl DataSmart {
                 stmt.lhs.override_scope() == old_parsed.override_scope()
             })
             .map(|mut stmt| {
-                moved_assignment |= !stmt.is_override_operation();
-                stmt.lhs = stmt
-                    .lhs
-                    .replace_assignment_prefix(&old_parsed, &new_parsed)
-                    .unwrap();
+                match &mut stmt.lhs.kind {
+                    Assignment { .. } => {
+                        stmt.lhs = new_parsed.clone();
+                        moved_assignment = true;
+                    }
+                    OverrideOperation { scope, .. } => {
+                        stmt.lhs.var_base.clone_from(new_base);
+                        *scope = new_parsed.override_scope().to_vec();
+                    }
+                }
                 stmt
             })
             .collect();
