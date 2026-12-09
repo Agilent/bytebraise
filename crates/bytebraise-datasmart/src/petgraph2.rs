@@ -343,12 +343,19 @@ impl DataSmart {
 
     /// Set an ordinary string flag on the exact variable key.
     pub fn set_var_flag(&mut self, var: &str, flag: &str, value: impl Into<String>) {
+        self.var_flag_mut(var, flag).value = Some(value.into());
+    }
+
+    pub(crate) fn set_var_flag_weak_default(&mut self, var: &str, flag: &str, value: String) {
+        self.var_flag_mut(var, flag).weak_default = Some(value);
+    }
+
+    fn var_flag_mut(&mut self, var: &str, flag: &str) -> &mut VarFlag {
         self.varflags
             .entry(var.to_owned())
             .or_default()
             .entry(flag.to_owned())
             .or_default()
-            .value = Some(value.into());
     }
 
     /// Read an ordinary flag on the exact variable key, optionally expanding its value.

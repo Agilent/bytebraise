@@ -63,12 +63,13 @@ fn evaluate_assignment_expression(
     }
 
     if let Some(flag) = ident.varflag() {
-        match expr.op().syntax().kind() {
-            SyntaxKind::Equals => data.set_var_flag(&key, flag.value(), assigned_value),
-            operator => unimplemented!("{operator:?} on a variable flag"),
-        }
-
-        return Ok(());
+        return evaluate_flag_assignment(
+            data,
+            &key,
+            flag.value(),
+            expr.op().syntax().kind(),
+            assigned_value,
+        );
     }
 
     match expr.op().syntax().kind() {
@@ -137,5 +138,38 @@ fn evaluate_assignment_expression(
         _ => unreachable!(),
     };
 
+    Ok(())
+}
+
+fn evaluate_flag_assignment(
+    data: &mut DataSmart,
+    key: &str,
+    flag: &str,
+    operator: SyntaxKind,
+    rhs: String,
+) -> DataSmartResult<()> {
+    let explicit_value = || data.get_var_flag(key, flag, false, true);
+
+    let value = match operator {
+        SyntaxKind::Equals => rhs,
+        SyntaxKind::WeakEquals => {
+            data.set_var_flag_weak_default(key, flag, rhs);
+            return Ok(());
+        }
+        SyntaxKind::DefaultEquals => {
+            if explicit_value()?.is_some() {
+                return Ok(());
+            }
+            rhs
+        }
+        SyntaxKind::PlusEquals => format!("{} {rhs}", explicit_value()?.unwrap_or_default()),
+        SyntaxKind::EqualsPlus => format!("{rhs} {}", explicit_value()?.unwrap_or_default()),
+        SyntaxKind::DotEquals => format!("{}{rhs}", explicit_value()?.unwrap_or_default()),
+        SyntaxKind::EqualsDot => format!("{rhs}{}", explicit_value()?.unwrap_or_default()),
+        SyntaxKind::ColonEquals => data.expand(rhs)?,
+        _ => unreachable!(),
+    };
+
+    data.set_var_flag(key, flag, value);
     Ok(())
 }

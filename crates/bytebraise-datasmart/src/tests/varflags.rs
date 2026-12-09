@@ -1,4 +1,8 @@
-use crate::{evaluate::eval, macros::get_var};
+use crate::{
+    evaluate::{Evaluate, eval},
+    macros::get_var,
+};
+use bytebraise_syntax::parser::parse_bitbake_from_str;
 
 #[test]
 fn reads_flags_raw_or_expanded_without_selecting_owner_overrides() {
@@ -130,4 +134,125 @@ B_${NAME}[doc] = "flag and value"
         None
     );
     assert_eq!(d.get_var_flag("B_name", "doc", false, false).unwrap(), None);
+}
+
+#[test]
+fn weak_defaults_are_fallbacks_and_an_empty_flag_counts_as_set() {
+    let d = eval(
+        r#"
+A[dep] ??= "first"
+A[dep] ??= "second"
+A[empty] ??= "weak"
+A[empty] ?= ""
+A[empty] ?= "ignored"
+"#,
+    );
+
+    for (flag, no_weak_default, expected) in [
+        ("dep", false, Some("second")),
+        ("dep", true, None),
+        ("empty", false, Some("")),
+    ] {
+        assert_eq!(
+            d.get_var_flag("A", flag, false, no_weak_default)
+                .unwrap()
+                .as_deref(),
+            expected,
+            "{flag}"
+        );
+    }
+}
+
+#[test]
+fn flag_concatenation_uses_raw_explicit_values_and_preserves_spacing() {
+    let d = eval(
+        r#"
+A[append] ??= "weak"
+A[append] += "tail"
+A[prepend] =+ "head"
+A[chain] = "${B}"
+A[chain] += "right"
+A[chain] =+ "left"
+A[chain] .= ">"
+A[chain] =. "<"
+B = "middle"
+"#,
+    );
+
+    for (flag, expand, expected) in [
+        ("append", false, " tail"),
+        ("prepend", false, "head "),
+        ("chain", false, "<left ${B} right>"),
+        ("chain", true, "<left middle right>"),
+    ] {
+        assert_eq!(
+            d.get_var_flag("A", flag, expand, false).unwrap().as_deref(),
+            Some(expected),
+            "{flag}"
+        );
+    }
+}
+
+#[test]
+fn deleting_an_explicit_flag_also_deletes_its_weak_default() {
+    let mut d = eval(
+        r#"
+A[weak] ??= "fallback"
+A[strong] ??= "fallback"
+A[strong] = "explicit"
+"#,
+    );
+
+    d.del_var_flag("A", "weak");
+    d.del_var_flag("A", "strong");
+    assert_eq!(
+        d.get_var_flag("A", "weak", false, false)
+            .unwrap()
+            .as_deref(),
+        Some("fallback")
+    );
+    assert_eq!(d.get_var_flag("A", "strong", false, false).unwrap(), None);
+    assert_eq!(d.get_all_keys().unwrap(), ["A"]);
+
+    d.del_var("A").unwrap();
+    assert_eq!(d.get_var_flag("A", "weak", false, false).unwrap(), None);
+    assert!(d.get_all_keys().unwrap().is_empty());
+}
+
+#[test]
+fn immediate_assignment_captures_known_references() {
+    let d = eval(
+        r#"
+B = "before"
+A[dep] := "${B} ${UNSET}"
+B = "after"
+UNSET = "later"
+"#,
+    );
+
+    for (expand, expected) in [(false, "before ${UNSET}"), (true, "before later")] {
+        assert_eq!(
+            d.get_var_flag("A", "dep", expand, false)
+                .unwrap()
+                .as_deref(),
+            Some(expected)
+        );
+    }
+}
+
+#[test]
+fn failed_immediate_assignment_preserves_the_previous_flag() {
+    let mut d = eval(
+        r#"
+A[dep] = "previous"
+B = "${B}"
+"#,
+    );
+
+    let assignment = parse_bitbake_from_str(r#"A[dep] := "${B}""#);
+    assert!(assignment.evaluate(&mut d).is_err());
+    assert_eq!(
+        d.get_var_flag("A", "dep", false, false).unwrap().as_deref(),
+        Some("previous")
+    );
 }
