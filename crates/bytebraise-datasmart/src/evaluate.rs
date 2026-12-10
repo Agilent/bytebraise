@@ -61,8 +61,7 @@ pub fn evaluate_assignment(assignment: &Assignment, data: &mut DataSmart) -> Dat
         _ => unreachable!(),
     };
 
-    data.set_var_ex(key, rhs, true, operator)?;
-    Ok(())
+    data.set_var_ex(key, rhs, true, operator)
 }
 
 fn evaluate_flag_assignment(

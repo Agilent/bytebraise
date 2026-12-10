@@ -95,7 +95,6 @@ pub mod errors;
 pub mod evaluate;
 mod expansion_cache;
 pub mod macros;
-pub(crate) mod nodes;
 pub mod petgraph2;
 #[cfg(feature = "python")]
 pub mod python;

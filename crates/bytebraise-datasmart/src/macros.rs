@@ -2,8 +2,6 @@ use crate::errors::DataSmartResult;
 use crate::petgraph2::DataSmart;
 use crate::variable_operation::NormalOperator;
 use default_args::default_args;
-use petgraph::graph::NodeIndex;
-use petgraph::stable_graph::DefaultIx;
 use std::fmt::Debug;
 
 extern crate self as _current_crate;
@@ -15,7 +13,7 @@ default_args! {
 }
 
 default_args! {
-    export pub fn crate::macros::set_var_ex<S, V>(d: &mut DataSmart, var: S, value: V, parsing: bool = false, operator: NormalOperator = NormalOperator::Assign) -> DataSmartResult<Option<NodeIndex<DefaultIx>>>
+    export pub fn crate::macros::set_var_ex<S, V>(d: &mut DataSmart, var: S, value: V, parsing: bool = false, operator: NormalOperator = NormalOperator::Assign) -> DataSmartResult<()>
     where
         S: Into<String> + Debug,
         V: Into<String> + Debug
@@ -25,7 +23,7 @@ default_args! {
 }
 
 default_args! {
-    export pub fn crate::macros::set_var<S, V>(d: &mut DataSmart, var: S, value: V, parsing: bool = false) -> DataSmartResult<Option<NodeIndex<DefaultIx>>>
+    export pub fn crate::macros::set_var<S, V>(d: &mut DataSmart, var: S, value: V, parsing: bool = false) -> DataSmartResult<()>
     where
         S: Into<String> + Debug,
         V: Into<String> + Debug

@@ -23,10 +23,11 @@ use crate::Value;
 use crate::errors::{DataSmartError, DataSmartResult};
 use crate::expansion_cache::{Dependency, ExpansionCache};
 use crate::macros::get_var;
-use crate::nodes::Variable;
 use crate::variable_operation::{NormalOperator, Operator, OverrideOperator};
 use crate::variable_parser::VariableExpressionKind::{Assignment, OverrideOperation};
-use crate::variable_parser::{BITBAKE_OVERRIDE_REGEX, parse_statement, parse_variable};
+use crate::variable_parser::{
+    BITBAKE_OVERRIDE_REGEX, StatementNode2, parse_statement, parse_variable,
+};
 use anyhow::{Context, bail};
 #[cfg(feature = "python")]
 use bytebraise_util::split::ReplaceFallible;
@@ -34,8 +35,6 @@ use bytebraise_util::split::{replace_all, split_filter_empty, split_keep};
 use indexmap::{IndexMap, IndexSet};
 use itertools::Itertools;
 use petgraph::graph::NodeIndex;
-use petgraph::prelude::StableGraph;
-use petgraph::stable_graph::DefaultIx;
 use regex::{Captures, Regex};
 use scopeguard::{ScopeGuard, defer, guard};
 use std::cell::RefCell;
@@ -68,8 +67,8 @@ pub struct DataSmart {
 
 #[derive(Debug, Default)]
 struct Store {
-    ds: StableGraph<Variable, ()>,
-    vars: HashMap<String, NodeIndex<DefaultIx>>,
+    // Statements for each base variable and all its override scopes, in declaration order.
+    declarations: HashMap<String, Vec<StatementNode2>>,
     // expand_varref uses insertion order. Deleted keys keep their place.
     key_order: IndexSet<String>,
     // Ordinary flags use literal keys, including colons, and can exist without a variable value.
@@ -202,8 +201,7 @@ impl DataSmart {
     /// Copy the declarations into an independent datastore with empty caches.
     pub fn snapshot(&self) -> Self {
         let state = Store {
-            ds: self.state.ds.clone(),
-            vars: self.state.vars.clone(),
+            declarations: self.state.declarations.clone(),
             key_order: self.state.key_order.clone(),
             varflags: self.state.varflags.clone(),
             override_registrations: self.state.override_registrations.clone(),
@@ -409,7 +407,7 @@ impl DataSmart {
         value: S,
         parsing: bool,
         normal_operator: NormalOperator,
-    ) -> DataSmartResult<Option<NodeIndex<DefaultIx>>> {
+    ) -> DataSmartResult<()> {
         self.set_var_value_ex(var, Value::Text(value.into()), parsing, normal_operator)
     }
 
@@ -420,11 +418,11 @@ impl DataSmart {
         value: Value,
         parsing: bool,
         normal_operator: NormalOperator,
-    ) -> DataSmartResult<Option<NodeIndex<DefaultIx>>> {
+    ) -> DataSmartResult<()> {
         let var = var.into();
 
         let Some(stmt_node) = parse_statement(&var, normal_operator, value) else {
-            return Ok(None);
+            return Ok(());
         };
         let runtime_assignment =
             !parsing && stmt_node.resolved_operator() == Operator::Normal(NormalOperator::Assign);
@@ -434,16 +432,11 @@ impl DataSmart {
 
         let assignment_key = stmt_node.lhs.assignment_key();
         self.register_overrides(&assignment_key);
-        let base = stmt_node.lhs.var_base.clone();
-        let state = self.state_mut();
-
-        // Lookup variable base (stem) and create if it doesn't exist
-        let var_index = *state
-            .vars
-            .entry(base.to_string())
-            .or_insert_with(|| state.ds.add_node(Variable::new(base)));
-
-        let statements = &mut state.ds[var_index].statements;
+        let statements = self
+            .state_mut()
+            .declarations
+            .entry(stmt_node.lhs.var_base.clone())
+            .or_default();
         if runtime_assignment {
             statements.retain(|stmt| {
                 stmt.lhs.scope != stmt_node.lhs.scope
@@ -460,7 +453,7 @@ impl DataSmart {
         self.invalidate(Dependency::Variable(&assignment_key));
         self.state_mut().key_order.insert(assignment_key);
 
-        Ok(Some(var_index))
+        Ok(())
     }
 
     fn clear_runtime_overrides(&mut self, key: &str) -> DataSmartResult<()> {
@@ -497,7 +490,7 @@ impl DataSmart {
         var: T,
         value: S,
         parsing: bool,
-    ) -> DataSmartResult<Option<NodeIndex<DefaultIx>>> {
+    ) -> DataSmartResult<()> {
         self.set_var_value(var, Value::Text(value.into()), parsing)
     }
 
@@ -507,7 +500,7 @@ impl DataSmart {
         var: T,
         value: Value,
         parsing: bool,
-    ) -> DataSmartResult<Option<NodeIndex<DefaultIx>>> {
+    ) -> DataSmartResult<()> {
         self.set_var_value_ex(var, value, parsing, NormalOperator::Assign)
     }
 
@@ -786,13 +779,9 @@ impl DataSmart {
         self.invalidate(Dependency::Variable(var));
         self.unregister_overrides(var);
 
-        let Some(var_index) = self.state.vars.get(&parsed.var_base).copied() else {
-            return Ok(());
-        };
-
-        self.state_mut().ds[var_index]
-            .statements
-            .retain(|stmt| stmt.lhs.scope != parsed.scope);
+        if let Some(statements) = self.state_mut().declarations.get_mut(&parsed.var_base) {
+            statements.retain(|stmt| stmt.lhs.scope != parsed.scope);
+        }
 
         Ok(())
     }
@@ -874,9 +863,7 @@ impl DataSmart {
         let new_base = &new_parsed.var_base;
 
         let state = self.state_mut();
-        let old_var_index = *state.vars.get(old_base)?;
-
-        let old_statements = &mut state.ds[old_var_index].statements;
+        let old_statements = state.declarations.get_mut(old_base)?;
         let mut moved_assignment = false;
         let statements_to_move: Vec<_> = old_statements
             .extract_if(.., |stmt| stmt.lhs.scope == old_parsed.scope)
@@ -899,28 +886,17 @@ impl DataSmart {
             return None;
         }
 
-        let old_is_empty = old_statements.is_empty();
+        if old_base != new_base && old_statements.is_empty() {
+            state.declarations.remove(old_base);
+        }
 
-        let new_var_index = match state.vars.get(new_base) {
-            Some(&idx) => idx,
-            None => {
-                let new_node = state.ds.add_node(Variable::new(new_base.clone()));
-                state.vars.insert(new_base.clone(), new_node);
-                new_node
-            }
-        };
-        let destination = state.ds.node_weight_mut(new_var_index).unwrap();
+        let destination = state.declarations.entry(new_base.clone()).or_default();
         if moved_assignment && matches!(new_parsed.kind, Assignment) {
-            destination.statements.retain(|stmt| {
+            destination.retain(|stmt| {
                 !matches!(stmt.lhs.kind, Assignment) || stmt.lhs.scope != new_parsed.scope
             });
         }
-        destination.statements.extend(statements_to_move);
-
-        if old_var_index != new_var_index && old_is_empty {
-            state.vars.remove(old_base);
-            state.ds.remove_node(old_var_index);
-        }
+        destination.extend(statements_to_move);
 
         // A destination like TEST:append writes to TEST.
         let destination_key = new_parsed.assignment_key();
@@ -982,12 +958,10 @@ impl DataSmart {
         }
 
         // Sanity check: did we actually expand everything?
-        for var in self.state.ds.node_weights() {
-            for stmt in &var.statements {
-                let o = stmt.lhs.override_string();
-                if !o.is_empty() {
-                    assert!(!o.contains("${"));
-                }
+        for stmt in self.state.declarations.values().flatten() {
+            let o = stmt.lhs.override_string();
+            if !o.is_empty() {
+                assert!(!o.contains("${"));
             }
         }
 
@@ -1107,19 +1081,15 @@ impl DataSmart {
             return Ok(None);
         }
 
-        let variable = self
-            .state
-            .vars
-            .get(&parsed.var_base)
-            .map(|idx| &self.state.ds[*idx]);
+        let statements = self.state.declarations.get(&parsed.var_base);
         let registrations = self.state.override_registrations.get(var);
-        if variable.is_none() && registrations.is_none() {
+        if statements.is_none() && registrations.is_none() {
             return Ok(None);
         }
 
-        let statements = variable.map_or(&[][..], |variable| variable.statements.as_slice());
         let scoped_statements = statements
-            .iter()
+            .into_iter()
+            .flatten()
             .filter(|statement| statement.lhs.scope == parsed.scope);
         let uses_overrides = !parsing
             && (registrations.is_some_and(|entries| !entries.is_empty())
@@ -1262,9 +1232,9 @@ impl DataSmart {
         let override_state = RefCell::borrow(&self.state.active_overrides);
         let mut keys: HashSet<_> = self
             .state
-            .ds
-            .node_weights()
-            .flat_map(|variable| &variable.statements)
+            .declarations
+            .values()
+            .flatten()
             .map(|stmt| stmt.lhs.assignment_key())
             .chain(self.state.varflags.keys().cloned())
             .collect();
