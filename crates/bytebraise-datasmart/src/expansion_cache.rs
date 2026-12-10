@@ -1,8 +1,11 @@
 use crate::Value;
+use crate::errors::DataSmartResult;
 use crate::variable_parser::ExactKey;
 use petgraph::Direction::{Incoming, Outgoing};
 use petgraph::graph::NodeIndex;
 use petgraph::stable_graph::StableDiGraph;
+use scopeguard::{ScopeGuard, guard};
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 /// Identifies a variable, flag, or the active override set in the expansion dependency graph.
@@ -45,11 +48,26 @@ impl ExpansionCache {
         self.graph[node.0] = Some(value);
     }
 
-    pub(super) fn begin(&mut self, owner: DependencyNodeIndex) {
-        self.observations.push(Observation {
+    /// Run `evaluate` and track the inputs it reads as dependencies of `owner`.
+    ///
+    /// On success, replace the node's outgoing edges with the observed dependencies.
+    /// On error, discard the new observations. The guard holds the cell so nested
+    /// reads can borrow the cache during evaluation.
+    pub(super) fn observe_dependencies<T>(
+        cache: &RefCell<Self>,
+        owner: DependencyNodeIndex,
+        evaluate: impl FnOnce() -> DataSmartResult<T>,
+    ) -> DataSmartResult<T> {
+        cache.borrow_mut().observations.push(Observation {
             owner,
             dependencies: HashSet::new(),
         });
+        let observation = guard(cache, |cache| cache.borrow_mut().finish(false));
+        let result = evaluate()?;
+        ScopeGuard::into_inner(observation)
+            .borrow_mut()
+            .finish(true);
+        Ok(result)
     }
 
     pub(super) fn observe(&mut self, key: Dependency<'_>) {
@@ -64,7 +82,7 @@ impl ExpansionCache {
         }
     }
 
-    pub(super) fn finish(&mut self, success: bool) {
+    fn finish(&mut self, success: bool) {
         let Observation {
             owner: DependencyNodeIndex(owner),
             dependencies,

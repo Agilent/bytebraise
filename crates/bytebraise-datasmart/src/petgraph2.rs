@@ -21,7 +21,7 @@ Major todos:
 
 use crate::Value;
 use crate::errors::DataSmartResult;
-use crate::expansion_cache::{Dependency, DependencyNodeIndex, ExpansionCache};
+use crate::expansion_cache::{Dependency, ExpansionCache};
 use crate::overrides::{
     ActiveOverrides, OverrideRegistration, override_parents, select_override, split_overrides,
 };
@@ -544,14 +544,11 @@ impl DataSmart {
             self.state.expanding_vars.replace(caller_references);
         }
 
-        let override_node = self
-            .state
-            .expansion_cache
-            .borrow_mut()
-            .node(Dependency::ActiveOverrides);
+        let cache = &self.state.expansion_cache;
+        let override_node = cache.borrow_mut().node(Dependency::ActiveOverrides);
         #[cfg(feature = "python")]
         let expansions = self.state.python.expansions.get();
-        self.observe_dependencies(override_node, || {
+        ExpansionCache::observe_dependencies(cache, override_node, || {
             // A failed expansion must not leave a provisional override set cached.
             let pending = guard(&self.state.active_overrides, |active| {
                 active.borrow_mut().take();
@@ -603,7 +600,7 @@ impl DataSmart {
 
         #[cfg(feature = "python")]
         let expansions = self.state.python.expansions.get();
-        let value = self.observe_dependencies(node, read)?;
+        let value = ExpansionCache::observe_dependencies(&self.state.expansion_cache, node, read)?;
         #[cfg(feature = "python")]
         // A Python expression may depend on state outside the datastore.
         if self.state.python.expansions.get() != expansions
@@ -617,22 +614,6 @@ impl DataSmart {
             .borrow_mut()
             .store(node, value.clone());
         Ok(value)
-    }
-
-    fn observe_dependencies<T>(
-        &self,
-        node: DependencyNodeIndex,
-        evaluate: impl FnOnce() -> DataSmartResult<T>,
-    ) -> DataSmartResult<T> {
-        self.state.expansion_cache.borrow_mut().begin(node);
-        let observation = guard(&self.state.expansion_cache, |cache| {
-            cache.borrow_mut().finish(false);
-        });
-        let result = evaluate()?;
-        ScopeGuard::into_inner(observation)
-            .borrow_mut()
-            .finish(true);
-        Ok(result)
     }
 
     #[cfg(feature = "python")]
