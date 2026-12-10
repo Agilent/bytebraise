@@ -23,16 +23,17 @@ use crate::Value;
 use crate::errors::{DataSmartError, DataSmartResult};
 use crate::expansion_cache::{Dependency, ExpansionCache};
 use crate::macros::get_var;
+use crate::overrides::{
+    ActiveOverrides, OverrideRegistration, override_parents, select_override, split_overrides,
+};
 use crate::variable_operation::{NormalOperator, OverrideOperator};
 use crate::variable_parser::VariableExpressionKind::{Assignment, OverrideOperation};
-use crate::variable_parser::{
-    BITBAKE_OVERRIDE_REGEX, BaseKey, ExactKey, parse_variable, scoped_key, split_scope,
-};
+use crate::variable_parser::{BaseKey, ExactKey, parse_variable, scoped_key, split_scope};
 use anyhow::{Context, bail};
 #[cfg(feature = "python")]
 use bytebraise_util::split::ReplaceFallible;
-use bytebraise_util::split::{replace_all, split_filter_empty, split_keep};
-use indexmap::{IndexMap, IndexSet};
+use bytebraise_util::split::{replace_all, split_keep};
+use indexmap::IndexSet;
 use itertools::Itertools;
 use petgraph::graph::NodeIndex;
 use regex::{Captures, Regex};
@@ -1106,35 +1107,6 @@ struct Store {
     python: PythonState,
 }
 
-/// Active overrides with order-sensitive equality for precedence and convergence.
-#[derive(Debug, Default)]
-struct ActiveOverrides(
-    /// Unique names in the order they appear in `OVERRIDES`.
-    IndexSet<String>,
-);
-
-impl ActiveOverrides {
-    fn parse(value: &str) -> Self {
-        Self(split_filter_empty(value, ":").map(String::from).collect())
-    }
-
-    fn contains_all<'a>(&self, required: impl IntoIterator<Item = &'a String>) -> bool {
-        required.into_iter().all(|name| self.0.contains(name))
-    }
-
-    fn iter(&self) -> impl Iterator<Item = &String> {
-        self.0.iter()
-    }
-}
-
-impl PartialEq for ActiveOverrides {
-    fn eq(&self, other: &Self) -> bool {
-        self.0.as_slice() == other.0.as_slice()
-    }
-}
-
-impl Eq for ActiveOverrides {}
-
 /// Declarations stored for one exact variable key.
 #[derive(Clone, Debug, Default)]
 struct ScopedVariable {
@@ -1170,22 +1142,6 @@ struct DeferredOperation {
     filter: IndexSet<String>,
     /// Right-hand-side value supplied to the operation.
     value: Value,
-}
-
-/// Links a variant key to a parent key in `Store::override_registrations`.
-/// For `ITEM:a:b`, the selector is `[a, b]` under `ITEM` and `[b]` under `ITEM:a`.
-#[derive(Clone, Debug, Eq, PartialEq)]
-struct OverrideRegistration {
-    /// Full key of the variant to resolve when selected.
-    key: ExactKey,
-    /// Overrides that must all be active for this variant to apply to the parent.
-    selector: Vec<String>,
-}
-
-impl OverrideRegistration {
-    fn is_active(&self, active_overrides: &ActiveOverrides) -> bool {
-        active_overrides.contains_all(&self.selector)
-    }
 }
 
 /// Tracks inline Python evaluation across nested datastore reads.
@@ -1224,72 +1180,6 @@ struct ExpandedValue<'a> {
     value: Value,
     /// Borrowed `:remove` expressions that removed a word and can carry over to a parent lookup.
     matched_removals: HashSet<&'a Value>,
-}
-
-// BitBake reduces all active override variants together. Distinct selectors can collapse to the same
-// key, so insertion order and replacement behavior are part of selection semantics.
-fn select_override<'a>(
-    registrations: &'a [OverrideRegistration],
-    active_overrides: &ActiveOverrides,
-) -> Option<ExactKey<&'a str>> {
-    let mut active: IndexMap<_, _> = registrations
-        .iter()
-        .filter(|entry| entry.is_active(active_overrides))
-        .map(|entry| (entry.selector.clone(), entry.key.as_borrowed()))
-        .collect();
-
-    let mut selected = None;
-    let mut modified = true;
-    while modified {
-        modified = false;
-
-        for active_override in active_overrides.iter() {
-            let selectors = active.keys().cloned().collect_vec();
-            for selector in selectors {
-                if selector.last() != Some(active_override) {
-                    continue;
-                }
-                let Some(target_key) = active.shift_remove(&selector) else {
-                    continue;
-                };
-
-                if selector.len() == 1 {
-                    selected = Some(target_key);
-                    continue;
-                }
-
-                let reduced_selector = selector
-                    .into_iter()
-                    .enumerate()
-                    .filter_map(|(index, part)| {
-                        (index == 0 || &part != active_override).then_some(part)
-                    })
-                    .collect();
-                // Replacing a selector keeps its position. A new selector is appended.
-                active.insert(reduced_selector, target_key);
-                modified = true;
-            }
-        }
-    }
-
-    selected
-}
-
-fn override_parents(key: ExactKey<&str>) -> impl Iterator<Item = (ExactKey<&str>, &str)> {
-    let key = key.into_inner();
-    key.match_indices(':')
-        .rev()
-        .map(|(index, _)| (&key[..index], &key[index + 1..]))
-        .take_while(|(parent, selector)| {
-            !parent.is_empty() && BITBAKE_OVERRIDE_REGEX.is_match(selector)
-        })
-        .map(|(parent, selector)| (ExactKey::new(parent), selector))
-}
-
-fn split_overrides<S: AsRef<str>>(input: S) -> Vec<String> {
-    split_filter_empty(input.as_ref(), ":")
-        .map(String::from)
-        .collect()
 }
 
 // TODO: check for latest version in upstream bitbake
