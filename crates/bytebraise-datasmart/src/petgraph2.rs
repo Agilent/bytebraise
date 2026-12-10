@@ -151,6 +151,8 @@ impl DataSmart {
     }
 
     /// Copy the declarations into an independent datastore with empty caches.
+    ///
+    /// Note that unlike in BitBake, this is not COW.
     pub fn snapshot(&self) -> Self {
         let state = Store {
             declarations: self.state.declarations.clone(),
