@@ -1,4 +1,5 @@
 use crate::Value;
+use crate::variable_parser::ExactKey;
 use petgraph::Direction::{Incoming, Outgoing};
 use petgraph::graph::NodeIndex;
 use petgraph::stable_graph::StableDiGraph;
@@ -8,8 +9,8 @@ use std::collections::{HashMap, HashSet};
 pub(super) struct ExpansionCache {
     // An outer None is a cache miss. A cached None means the lookup found no value.
     graph: StableDiGraph<Option<Option<Value>>, ()>,
-    variables: HashMap<String, NodeIndex>,
-    flags: HashMap<String, HashMap<String, NodeIndex>>,
+    variables: HashMap<ExactKey, NodeIndex>,
+    flags: HashMap<ExactKey, HashMap<String, NodeIndex>>,
     overrides: NodeIndex,
     observations: Vec<Observation>,
 }
@@ -96,8 +97,8 @@ impl ExpansionCache {
 
     pub(super) fn index(&self, key: Dependency<'_>) -> Option<NodeIndex> {
         match key {
-            Dependency::Variable(var) => self.variables.get(var).copied(),
-            Dependency::VarFlag(var, flag) => self.flags.get(var)?.get(flag).copied(),
+            Dependency::Variable(var) => self.variables.get(var.as_str()).copied(),
+            Dependency::VarFlag(var, flag) => self.flags.get(var.as_str())?.get(flag).copied(),
             Dependency::ActiveOverrides => Some(self.overrides),
         }
     }
@@ -124,8 +125,8 @@ impl Default for ExpansionCache {
 
 #[derive(Clone, Copy)]
 pub(super) enum Dependency<'a> {
-    Variable(&'a str),
-    VarFlag(&'a str, &'a str),
+    Variable(ExactKey<&'a str>),
+    VarFlag(ExactKey<&'a str>, &'a str),
     ActiveOverrides,
 }
 

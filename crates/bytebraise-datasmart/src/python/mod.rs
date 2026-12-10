@@ -1,6 +1,7 @@
 use crate::Value;
 use crate::errors::{DataSmartError, DataSmartResult};
 use crate::petgraph2::DataSmart;
+use crate::variable_parser::ExactKey;
 use anyhow::Context;
 use pyo3::IntoPyObjectExt;
 use pyo3::exceptions::{PyNotImplementedError, PyRuntimeError, PySyntaxError};
@@ -149,7 +150,8 @@ impl PyDataSmart {
 
     #[pyo3(signature = (s, varname = None))]
     fn expand(&self, s: &str, varname: Option<&str>) -> PyResult<String> {
-        self.read(|data| Ok(data.expand_named(s, varname.map(|var| (var, None)))?))
+        let name = varname.map(|var| (ExactKey::new(var), None));
+        self.read(|data| Ok(data.expand_named(s, name)?))
     }
 }
 

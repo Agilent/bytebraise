@@ -3,7 +3,48 @@ use crate::variable_parser::VariableExpressionKind::{Assignment, OverrideOperati
 use indexmap::IndexSet;
 use itertools::Itertools;
 use regex::Regex;
+use std::borrow::Borrow;
 use std::sync::LazyLock;
+
+/// The declaration key with its qualifying override scope separated out.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub(crate) struct BaseKey(String);
+
+/// A complete variable key, including any colon-separated components.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub(crate) struct ExactKey<S = String>(S);
+
+impl<S: AsRef<str>> ExactKey<S> {
+    pub(crate) fn new(key: S) -> Self {
+        Self(key)
+    }
+
+    pub(crate) fn as_str(&self) -> &str {
+        self.0.as_ref()
+    }
+
+    pub(crate) fn into_inner(self) -> S {
+        self.0
+    }
+}
+
+impl ExactKey {
+    pub(crate) fn as_borrowed(&self) -> ExactKey<&str> {
+        ExactKey(self.as_str())
+    }
+}
+
+impl ExactKey<&str> {
+    pub(crate) fn to_owned(self) -> ExactKey {
+        ExactKey(self.0.to_owned())
+    }
+}
+
+impl Borrow<str> for ExactKey {
+    fn borrow(&self) -> &str {
+        self.as_str()
+    }
+}
 
 pub(crate) fn parse_variable<V: AsRef<str>>(var: V) -> VariableExpression {
     let var = var.as_ref();
@@ -11,7 +52,7 @@ pub(crate) fn parse_variable<V: AsRef<str>>(var: V) -> VariableExpression {
     let key = captures
         .as_ref()
         .map_or(var, |captures| captures.name("base").unwrap().as_str());
-    let (var_base, scope) = split_scope(key);
+    let (var_base, scope) = split_scope(ExactKey(key));
 
     let kind = if let Some(captures) = captures {
         let operator = match captures.name("keyword").unwrap().as_str() {
@@ -42,7 +83,7 @@ pub(crate) fn parse_variable<V: AsRef<str>>(var: V) -> VariableExpression {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct VariableExpression {
-    pub(crate) var_base: String,
+    pub(crate) var_base: BaseKey,
     /// Override components that qualify the owning variable.
     pub(crate) scope: Vec<String>,
     pub(crate) kind: VariableExpressionKind,
@@ -64,20 +105,22 @@ pub(crate) enum VariableExpressionKind {
     Assignment,
 }
 
-pub(crate) fn scoped_key(base: &str, scope: &[String]) -> String {
-    std::iter::once(base)
-        .chain(scope.iter().map(String::as_str))
-        .join(":")
+pub(crate) fn scoped_key(base: &BaseKey, scope: &[String]) -> ExactKey {
+    ExactKey(
+        std::iter::once(base.0.as_str())
+            .chain(scope.iter().map(String::as_str))
+            .join(":"),
+    )
 }
 
 /// Split a literal key into its base and qualifying override components.
-pub(crate) fn split_scope(key: &str) -> (String, Vec<String>) {
+pub(crate) fn split_scope(ExactKey(key): ExactKey<&str>) -> (BaseKey, Vec<String>) {
     let parts = key.split(':').collect_vec();
     let scope_start = parts[1..]
         .iter()
         .rposition(|part| !BITBAKE_OVERRIDE_REGEX.is_match(part))
         .map_or(1, |index| index + 2);
-    let var_base = parts[..scope_start].join(":");
+    let var_base = BaseKey(parts[..scope_start].join(":"));
     let scope = parts[scope_start..]
         .iter()
         .copied()
@@ -97,7 +140,9 @@ static SETVAR_REGEX: LazyLock<Regex> = LazyLock::new(|| {
 #[cfg(test)]
 mod test {
     use crate::variable_operation::OverrideOperator;
-    use crate::variable_parser::{VariableExpression, VariableExpressionKind, parse_variable};
+    use crate::variable_parser::{
+        BaseKey, VariableExpression, VariableExpressionKind, parse_variable,
+    };
     use bytebraise_util::split::split_filter_empty;
     use pretty_assertions::assert_eq;
 
@@ -117,14 +162,14 @@ mod test {
         // Assignment
         ($var:expr) => {
             VariableExpression {
-                var_base: String::from($var),
+                var_base: BaseKey(String::from($var)),
                 scope: vec![],
                 kind: VariableExpressionKind::Assignment,
             }
         };
         ($var:expr, scope=$scope:expr) => {
             VariableExpression {
-                var_base: String::from($var),
+                var_base: BaseKey(String::from($var)),
                 scope: split_filter_empty($scope, ":").map(String::from).collect(),
                 kind: VariableExpressionKind::Assignment,
             }
@@ -141,7 +186,7 @@ mod test {
         };
         ($var:expr, scope=$scope:expr, $op:tt, filter=$filter:expr) => {
             VariableExpression {
-                var_base: String::from($var),
+                var_base: BaseKey(String::from($var)),
                 scope: split_filter_empty($scope, ":").map(String::from).collect(),
                 kind: VariableExpressionKind::OverrideOperation {
                     operator: v_operator!($op),
