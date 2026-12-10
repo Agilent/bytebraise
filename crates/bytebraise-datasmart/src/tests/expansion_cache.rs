@@ -372,6 +372,38 @@ LITERAL = "plain"
 }
 
 #[test]
+fn override_convergence_respects_precedence_order() {
+    let d = eval(
+        r#"
+OVERRIDES = "a:b"
+OVERRIDES:b = "b:a"
+X:a = "A"
+X:b = "B"
+"#,
+    );
+
+    assert_eq!(get_var!(&d, "X").unwrap().as_deref(), Some("A"));
+}
+
+#[test]
+fn oscillating_overrides_can_be_corrected_after_a_failed_lookup() {
+    let mut d = eval(
+        r#"
+OVERRIDES = "a"
+OVERRIDES:a = "b"
+X:a = "A"
+"#,
+    );
+
+    let error = get_var!(&d, "X").unwrap_err();
+    assert!(error.to_string().contains("OVERRIDES did not stabilize"));
+    assert!(d.state.active_overrides.borrow().is_none());
+
+    d.set_var("OVERRIDES:a", "a", true).unwrap();
+    assert_eq!(get_var!(&d, "X").unwrap().as_deref(), Some("A"));
+}
+
+#[test]
 fn override_invalidation_includes_inputs_used_only_in_the_first_pass() {
     let mut d = eval(
         r#"

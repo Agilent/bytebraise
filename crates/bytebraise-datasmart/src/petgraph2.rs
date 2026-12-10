@@ -808,6 +808,8 @@ impl DataSmart {
     }
 
     fn compute_overrides(&self) -> DataSmartResult<()> {
+        const MAX_PASSES: usize = 10;
+
         let Ok(_computing) = self.state.inside_compute_overrides.try_borrow_mut() else {
             return Ok(());
         };
@@ -835,7 +837,7 @@ impl DataSmart {
             });
 
             // Keep dependencies from every pass, including the inputs to the initial selection.
-            for _ in 0..10 {
+            for _ in 0..MAX_PASSES {
                 let value = self.get_var_value("OVERRIDES", false, true, false)?;
                 let overrides = match value.as_ref() {
                     None | Some(Value::Bool(false) | Value::Integer(0)) => "",
@@ -843,15 +845,18 @@ impl DataSmart {
                 };
                 let next = split_filter_empty(overrides, ":")
                     .map(String::from)
-                    .collect();
+                    .collect::<IndexSet<_>>();
                 let mut active = self.state.active_overrides.borrow_mut();
-                if active.as_ref() == Some(&next) {
-                    break;
+                if active
+                    .as_ref()
+                    .is_some_and(|previous| previous.as_slice() == next.as_slice())
+                {
+                    ScopeGuard::into_inner(pending);
+                    return Ok(());
                 }
                 *active = Some(next);
             }
-            ScopeGuard::into_inner(pending);
-            Ok(())
+            bail!("OVERRIDES did not stabilize after {MAX_PASSES} expansion passes")
         })?;
         #[cfg(feature = "python")]
         self.state
