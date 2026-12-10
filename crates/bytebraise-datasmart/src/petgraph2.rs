@@ -21,7 +21,7 @@ Major todos:
 
 use crate::Value;
 use crate::errors::DataSmartResult;
-use crate::expansion_cache::{Dependency, ExpansionCache};
+use crate::expansion_cache::{CacheEntry, Dependency, ExpansionCache};
 use crate::overrides::{
     ActiveOverrides, OverrideRegistration, override_parents, select_override, split_overrides,
 };
@@ -593,7 +593,7 @@ impl DataSmart {
         }
 
         let node = cache.node(key);
-        if let Some(value) = cache.value(node) {
+        if let CacheEntry::Cached(value) = cache.entry(node) {
             return Ok(value.clone());
         }
         drop(cache);

@@ -1,5 +1,6 @@
 use super::{DataSmart, Dependency};
 use crate::Value;
+use crate::expansion_cache::CacheEntry::{self, Cached, Uncached};
 use crate::variable_parser::ExactKey;
 use crate::{errors::DataSmartError, evaluate::eval, macros::get_var};
 
@@ -19,10 +20,10 @@ ITEM[flag] = "${ITEM}"
         get_var!(&source, "ITEM").unwrap().as_deref(),
         Some("variant")
     );
-    assert!(cached(&source, item).is_some());
+    assert!(matches!(cached(&source, item), Cached(_)));
 
     let mut copy = source.snapshot();
-    assert_eq!(cached(&copy, item), None);
+    assert_eq!(cached(&copy, item), Uncached);
     assert!(copy.state.active_overrides.borrow().is_none());
     assert_eq!(
         copy.get_var_flag("ITEM", "flag", true, false)
@@ -89,7 +90,7 @@ STABLE = "retained"
     for key in ["MODE", "OVERRIDES", "ITEM", "REF"] {
         assert_eq!(
             cached(&data, Dependency::Variable(ExactKey::new(key))),
-            None
+            Uncached
         );
     }
     assert!(data.state.active_overrides.borrow().is_none());
@@ -98,7 +99,7 @@ STABLE = "retained"
     assert_eq!(get_var!(&data, "REF").unwrap().as_deref(), Some("base:"));
     assert_eq!(
         cached(&data, Dependency::Variable(ExactKey::new("STABLE"))),
-        Some(Some("retained".into()))
+        Cached(Some("retained".into()))
     );
     set_mode(None);
 }
@@ -114,19 +115,19 @@ REFERRER = "${SOURCE}"
     let referrer = Dependency::Variable(ExactKey::new("REFERRER"));
 
     assert_eq!(get_var!(&d, "REFERRER").unwrap().as_deref(), Some("first"));
-    assert_eq!(cached(&d, referrer), Some(Some("first".into())));
+    assert_eq!(cached(&d, referrer), Cached(Some("first".into())));
 
     d.set_var_value("SOURCE", Value::Integer(1), false).unwrap();
-    assert_eq!(cached(&d, referrer), None);
+    assert_eq!(cached(&d, referrer), Uncached);
     let error = get_var!(&d, "REFERRER").unwrap_err();
     assert!(matches!(
         error.downcast_ref::<DataSmartError>(),
         Some(DataSmartError::ExpectedText { key, actual: "integer" }) if key == "SOURCE"
     ));
-    assert_eq!(cached(&d, referrer), None);
+    assert_eq!(cached(&d, referrer), Uncached);
     assert_eq!(
         cached(&d, Dependency::Variable(ExactKey::new("SOURCE"))),
-        Some(Some(Value::Integer(1)))
+        Cached(Some(Value::Integer(1)))
     );
 
     d.set_var("SOURCE", "second", false).unwrap();
@@ -149,13 +150,16 @@ C = "first"
     d.set_var("UNRELATED", "other", true).unwrap();
     assert_eq!(
         cached(&d, Dependency::Variable(ExactKey::new("A"))),
-        Some(Some("first".into()))
+        Cached(Some("first".into()))
     );
     assert_eq!(get_var!(&d, "A").unwrap().as_deref(), Some("first"));
 
     d.set_var("C", "second", true).unwrap();
     for name in ["A", "B", "C"] {
-        assert_eq!(cached(&d, Dependency::Variable(ExactKey::new(name))), None);
+        assert_eq!(
+            cached(&d, Dependency::Variable(ExactKey::new(name))),
+            Uncached
+        );
     }
     assert_eq!(get_var!(&d, "A").unwrap().as_deref(), Some("second"));
 }
@@ -166,11 +170,14 @@ fn defining_a_missing_variable_invalidates_its_cached_dependents() {
     assert_eq!(get_var!(&d, "A").unwrap().as_deref(), Some("${MISSING}"));
     assert_eq!(
         cached(&d, Dependency::Variable(ExactKey::new("MISSING"))),
-        Some(None)
+        Cached(None)
     );
 
     d.set_var("MISSING", "defined", true).unwrap();
-    assert_eq!(cached(&d, Dependency::Variable(ExactKey::new("A"))), None);
+    assert_eq!(
+        cached(&d, Dependency::Variable(ExactKey::new("A"))),
+        Uncached
+    );
     assert_eq!(get_var!(&d, "A").unwrap().as_deref(), Some("defined"));
 
     d.del_var("MISSING").unwrap();
@@ -195,10 +202,13 @@ C = "second"
     d.set_var("B", "previous target", true).unwrap();
     assert_eq!(
         cached(&d, Dependency::Variable(ExactKey::new("A"))),
-        Some(Some("second".into()))
+        Cached(Some("second".into()))
     );
     d.set_var("C", "current target", true).unwrap();
-    assert_eq!(cached(&d, Dependency::Variable(ExactKey::new("A"))), None);
+    assert_eq!(
+        cached(&d, Dependency::Variable(ExactKey::new("A"))),
+        Uncached
+    );
     assert_eq!(
         get_var!(&d, "A").unwrap().as_deref(),
         Some("current target")
@@ -221,21 +231,21 @@ B = "flag"
         Some("flag")
     );
     d.set_var("A", "new value", true).unwrap();
-    assert_eq!(cached(&d, flag), Some(Some("flag".into())));
+    assert_eq!(cached(&d, flag), Cached(Some("flag".into())));
     assert_eq!(get_var!(&d, "A").unwrap().as_deref(), Some("new value"));
 
     d.set_var("B", "new flag", true).unwrap();
-    assert_eq!(cached(&d, flag), None);
+    assert_eq!(cached(&d, flag), Uncached);
     assert_eq!(
         d.get_var_flag("A", "doc", true, false).unwrap().as_deref(),
         Some("new flag")
     );
     d.del_var_flag("A", "doc");
-    assert_eq!(cached(&d, flag), None);
+    assert_eq!(cached(&d, flag), Uncached);
     assert_eq!(d.get_var_flag("A", "doc", true, false).unwrap(), None);
     assert_eq!(
         cached(&d, Dependency::Variable(ExactKey::new("A"))),
-        Some(Some("new value".into()))
+        Cached(Some("new value".into()))
     );
 }
 
@@ -264,7 +274,7 @@ B = "value"
     }
     assert_eq!(
         cached(&d, Dependency::Variable(ExactKey::new("A"))),
-        Some(Some("value extra".into()))
+        Cached(Some("value extra".into()))
     );
 }
 
@@ -280,7 +290,10 @@ WORD = "one"
 
     assert_eq!(get_var!(&d, "A").unwrap().as_deref(), Some(" two"));
     d.set_var("WORD", "two", true).unwrap();
-    assert_eq!(cached(&d, Dependency::Variable(ExactKey::new("A"))), None);
+    assert_eq!(
+        cached(&d, Dependency::Variable(ExactKey::new("A"))),
+        Uncached
+    );
     assert_eq!(get_var!(&d, "A").unwrap().as_deref(), Some("one "));
 }
 
@@ -298,7 +311,7 @@ P = "T:append"
     assert_eq!(d.expand_keys().unwrap(), ["TES${P}"]);
     assert_eq!(
         cached(&d, Dependency::Variable(ExactKey::new("TEST"))),
-        None
+        Uncached
     );
     assert_eq!(get_var!(&d, "TEST").unwrap().as_deref(), Some("base extra"));
 }
@@ -317,8 +330,14 @@ B = "${A}"
         error.downcast_ref::<DataSmartError>(),
         Some(DataSmartError::RecursiveReferenceError { var }) if var == "B"
     ));
-    assert_eq!(cached(&d, Dependency::Variable(ExactKey::new("A"))), None);
-    assert_eq!(cached(&d, Dependency::Variable(ExactKey::new("B"))), None);
+    assert_eq!(
+        cached(&d, Dependency::Variable(ExactKey::new("A"))),
+        Uncached
+    );
+    assert_eq!(
+        cached(&d, Dependency::Variable(ExactKey::new("B"))),
+        Uncached
+    );
 
     d.set_var("B", "fixed", true).unwrap();
     assert_eq!(get_var!(&d, "A").unwrap().as_deref(), Some("fixed"));
@@ -339,13 +358,19 @@ A = "base"
     for (assigned, expected) in [("variant", "variant"), ("updated", "updated")] {
         d.set_var("A:b", assigned, true).unwrap();
         assert!(d.state.active_overrides.borrow().is_some());
-        assert_eq!(cached(&d, Dependency::Variable(ExactKey::new("A"))), None);
+        assert_eq!(
+            cached(&d, Dependency::Variable(ExactKey::new("A"))),
+            Uncached
+        );
         assert_eq!(get_var!(&d, "A").unwrap().as_deref(), Some(expected));
     }
 
     d.del_var("A:b").unwrap();
     assert!(d.state.active_overrides.borrow().is_some());
-    assert_eq!(cached(&d, Dependency::Variable(ExactKey::new("A"))), None);
+    assert_eq!(
+        cached(&d, Dependency::Variable(ExactKey::new("A"))),
+        Uncached
+    );
     assert_eq!(get_var!(&d, "A").unwrap().as_deref(), Some("base"));
 }
 
@@ -368,15 +393,18 @@ LITERAL = "plain"
     assert!(d.state.active_overrides.borrow().is_some());
     assert_eq!(
         cached(&d, Dependency::Variable(ExactKey::new("A"))),
-        Some(Some("base".into()))
+        Cached(Some("base".into()))
     );
 
     d.set_var("MODE", "b", true).unwrap();
     assert!(d.state.active_overrides.borrow().is_none());
-    assert_eq!(cached(&d, Dependency::Variable(ExactKey::new("A"))), None);
+    assert_eq!(
+        cached(&d, Dependency::Variable(ExactKey::new("A"))),
+        Uncached
+    );
     assert_eq!(
         cached(&d, Dependency::Variable(ExactKey::new("LITERAL"))),
-        Some(Some("plain".into()))
+        Cached(Some("plain".into()))
     );
     assert_eq!(get_var!(&d, "A").unwrap().as_deref(), Some("base extra"));
 }
@@ -430,7 +458,10 @@ X:b = "variant"
     d.set_var("MODE", "", true).unwrap();
 
     assert!(d.state.active_overrides.borrow().is_none());
-    assert_eq!(cached(&d, Dependency::Variable(ExactKey::new("X"))), None);
+    assert_eq!(
+        cached(&d, Dependency::Variable(ExactKey::new("X"))),
+        Uncached
+    );
     assert_eq!(get_var!(&d, "X").unwrap().as_deref(), Some("base"));
 }
 
@@ -448,17 +479,20 @@ A:b = "b:c"
     assert_eq!(get_var!(&d, "OUT").unwrap().as_deref(), Some("b:c"));
     assert_eq!(
         cached(&d, Dependency::Variable(ExactKey::new("A"))),
-        Some(Some("b:c".into()))
+        Cached(Some("b:c".into()))
     );
     assert_eq!(
         cached(&d, Dependency::Variable(ExactKey::new("OVERRIDES"))),
-        None
+        Uncached
     );
 
     // A and the active override set depend on each other.
     d.set_var("A", "", true).unwrap();
     assert!(d.state.active_overrides.borrow().is_none());
-    assert_eq!(cached(&d, Dependency::Variable(ExactKey::new("OUT"))), None);
+    assert_eq!(
+        cached(&d, Dependency::Variable(ExactKey::new("OUT"))),
+        Uncached
+    );
     assert_eq!(get_var!(&d, "OUT").unwrap().as_deref(), Some(""));
 }
 
@@ -501,14 +535,16 @@ A:b = "variant"
     assert!(d.state.active_overrides.borrow().is_none());
     assert_eq!(
         cached(&d, Dependency::Variable(ExactKey::new("NEW_MODE"))),
-        None
+        Uncached
     );
     assert_eq!(get_var!(&d, "NEW_MODE").unwrap().as_deref(), Some("b"));
     assert_eq!(get_var!(&d, "MODE").unwrap(), None);
     assert_eq!(get_var!(&d, "A").unwrap().as_deref(), Some("base"));
 }
 
-fn cached(data: &DataSmart, key: Dependency<'_>) -> Option<Option<Value>> {
+fn cached(data: &DataSmart, key: Dependency<'_>) -> CacheEntry {
     let cache = data.state.expansion_cache.borrow();
-    cache.value(cache.index(key)?).cloned()
+    cache
+        .index(key)
+        .map_or(Uncached, |node| cache.entry(node).clone())
 }
