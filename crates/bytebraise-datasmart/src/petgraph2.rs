@@ -801,7 +801,7 @@ impl DataSmart {
             self.compute_overrides()?;
         }
         let override_state = self.state.active_overrides.borrow();
-        let empty_overrides = IndexSet::new();
+        let empty_overrides = ActiveOverrides::default();
         let override_state = override_state.as_ref().unwrap_or(&empty_overrides);
 
         let override_value = if let Some(target) = select_override(registrations, override_state) {
@@ -832,7 +832,7 @@ impl DataSmart {
         ] {
             for op in operations
                 .iter()
-                .filter(|op| op.operator == operator && op.filter.is_subset(override_state))
+                .filter(|op| op.operator == operator && override_state.contains_all(&op.filter))
             {
                 match operator {
                     OverrideOperator::Remove => {
@@ -898,14 +898,9 @@ impl DataSmart {
                     None | Some(Value::Bool(false) | Value::Integer(0)) => "",
                     Some(value) => value.require_text("OVERRIDES")?,
                 };
-                let next = split_filter_empty(overrides, ":")
-                    .map(String::from)
-                    .collect::<IndexSet<_>>();
+                let next = ActiveOverrides::parse(overrides);
                 let mut active = self.state.active_overrides.borrow_mut();
-                if active
-                    .as_ref()
-                    .is_some_and(|previous| previous.as_slice() == next.as_slice())
-                {
+                if active.as_ref() == Some(&next) {
                     ScopeGuard::into_inner(pending);
                     return Ok(());
                 }
@@ -1103,13 +1098,42 @@ struct Store {
     /// Variable references on the current expansion path, tracked to detect recursion.
     expanding_vars: RefCell<HashSet<String>>,
     /// Ordered overrides, including the provisional set while `OVERRIDES` is being computed.
-    active_overrides: RefCell<Option<IndexSet<String>>>,
+    active_overrides: RefCell<Option<ActiveOverrides>>,
     /// Held mutably during override computation to prevent reentry and bypass cached reads.
     inside_compute_overrides: RefCell<()>,
     /// Read and expansion tracking shared with inline Python.
     #[cfg(feature = "python")]
     python: PythonState,
 }
+
+/// Active overrides with order-sensitive equality for precedence and convergence.
+#[derive(Debug, Default)]
+struct ActiveOverrides(
+    /// Unique names in the order they appear in `OVERRIDES`.
+    IndexSet<String>,
+);
+
+impl ActiveOverrides {
+    fn parse(value: &str) -> Self {
+        Self(split_filter_empty(value, ":").map(String::from).collect())
+    }
+
+    fn contains_all<'a>(&self, required: impl IntoIterator<Item = &'a String>) -> bool {
+        required.into_iter().all(|name| self.0.contains(name))
+    }
+
+    fn iter(&self) -> impl Iterator<Item = &String> {
+        self.0.iter()
+    }
+}
+
+impl PartialEq for ActiveOverrides {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.as_slice() == other.0.as_slice()
+    }
+}
+
+impl Eq for ActiveOverrides {}
 
 /// Declarations stored for one exact variable key.
 #[derive(Clone, Debug, Default)]
@@ -1159,10 +1183,8 @@ struct OverrideRegistration {
 }
 
 impl OverrideRegistration {
-    fn is_active(&self, active_overrides: &IndexSet<String>) -> bool {
-        self.selector
-            .iter()
-            .all(|part| active_overrides.contains(part))
+    fn is_active(&self, active_overrides: &ActiveOverrides) -> bool {
+        active_overrides.contains_all(&self.selector)
     }
 }
 
@@ -1208,7 +1230,7 @@ struct ExpandedValue<'a> {
 // key, so insertion order and replacement behavior are part of selection semantics.
 fn select_override<'a>(
     registrations: &'a [OverrideRegistration],
-    active_overrides: &IndexSet<String>,
+    active_overrides: &ActiveOverrides,
 ) -> Option<ExactKey<&'a str>> {
     let mut active: IndexMap<_, _> = registrations
         .iter()
@@ -1221,7 +1243,7 @@ fn select_override<'a>(
     while modified {
         modified = false;
 
-        for active_override in active_overrides {
+        for active_override in active_overrides.iter() {
             let selectors = active.keys().cloned().collect_vec();
             for selector in selectors {
                 if selector.last() != Some(active_override) {
