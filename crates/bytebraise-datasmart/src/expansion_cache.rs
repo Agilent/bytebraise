@@ -153,6 +153,9 @@ impl Default for ExpansionCache {
 pub(super) enum Dependency<'a> {
     Variable(ExactKey<&'a str>),
     VarFlag(ExactKey<&'a str>, &'a str),
+    /// The computed, ordered override set used by override-sensitive reads.
+    /// This node depends on the `OVERRIDES` variable node and any other inputs
+    /// read while the set stabilizes.
     ActiveOverrides,
 }
 
