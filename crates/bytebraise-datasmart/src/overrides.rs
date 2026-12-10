@@ -97,6 +97,14 @@ pub(super) fn select_override<'a>(
     selected
 }
 
+/// Splits a key at each colon from right to left, yielding the parent key and its override selector.
+/// Stops if the parent is empty or the selector does not start with a lowercase ASCII letter or digit.
+///
+/// Each selector identifies the overrides that must be active for the variant to apply to that parent.
+///
+/// ```text
+/// override_parents("ITEM:a:b") -> [("ITEM:a", "b"), ("ITEM", "a:b")]
+/// ```
 pub(super) fn override_parents(
     key: ExactKey<&str>,
 ) -> impl Iterator<Item = (ExactKey<&str>, &str)> {
