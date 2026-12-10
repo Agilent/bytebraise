@@ -1,8 +1,17 @@
 use regex::{Captures, Regex};
 use std::borrow::Cow;
+use std::collections::HashSet;
 
 pub fn split_filter_empty<'a>(input: &'a str, separator: &'a str) -> impl Iterator<Item = &'a str> {
     input.split(separator).filter(|v| !v.is_empty())
+}
+
+/// Check whether every whitespace-separated word in `words` appears in `input`.
+pub fn contains_words(input: &str, words: &str) -> bool {
+    let available: HashSet<_> = input.split_whitespace().collect();
+    words
+        .split_whitespace()
+        .all(|word| available.contains(word))
 }
 
 // https://stackoverflow.com/a/56923739

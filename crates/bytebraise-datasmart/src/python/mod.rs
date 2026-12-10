@@ -3,6 +3,7 @@ use crate::errors::{DataSmartError, DataSmartResult};
 use crate::petgraph2::DataSmart;
 use crate::variable_parser::ExactKey;
 use anyhow::Context;
+use bytebraise_util::split::contains_words;
 use pyo3::IntoPyObjectExt;
 use pyo3::exceptions::{PyNotImplementedError, PyRuntimeError, PySyntaxError};
 use pyo3::prelude::*;
@@ -199,11 +200,11 @@ fn contains<'a>(
     d: &PyDataSmart,
 ) -> PyResult<&'a str> {
     d.read(|data| {
-        Ok(if data.contains_words(variable, checkvalues)? {
-            truevalue
-        } else {
-            falsevalue
-        })
+        let value = data.get_var(variable, false, true, false)?;
+        let matches = value
+            .as_deref()
+            .is_some_and(|value| contains_words(value, checkvalues));
+        Ok(if matches { truevalue } else { falsevalue })
     })
 }
 

@@ -2,6 +2,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use bytebraise_datasmart::petgraph2::DataSmart;
+use bytebraise_util::split::contains_words;
 
 pub fn which<P: AsRef<str>, I: AsRef<Path>>(
     path: P,
@@ -40,11 +41,9 @@ pub fn contains<'a, V: AsRef<str>, C: AsRef<str>>(
     false_value: &'a str,
     d: &DataSmart,
 ) -> anyhow::Result<&'a str> {
-    Ok(
-        if d.contains_words(variable.as_ref(), check_values.as_ref())? {
-            true_value
-        } else {
-            false_value
-        },
-    )
+    let value = d.get_var(variable.as_ref(), false, true, false)?;
+    let matches = value
+        .as_deref()
+        .is_some_and(|value| contains_words(value, check_values.as_ref()));
+    Ok(if matches { true_value } else { false_value })
 }

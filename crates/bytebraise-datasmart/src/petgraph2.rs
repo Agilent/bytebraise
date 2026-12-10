@@ -212,18 +212,6 @@ impl DataSmart {
         }
     }
 
-    /// Check whether the expanded variable contains every requested whitespace-separated word.
-    pub fn contains_words(&self, var: &str, words: &str) -> DataSmartResult<bool> {
-        let Some(value) = self.get_var(var, false, true, false)? else {
-            return Ok(false);
-        };
-
-        let available: HashSet<_> = value.split_whitespace().collect();
-        Ok(words
-            .split_whitespace()
-            .all(|word| available.contains(word)))
-    }
-
     /// Read a variable as text, optionally expanding it.
     pub fn get_var<S: AsRef<str> + Debug>(
         &self,
