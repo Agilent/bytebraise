@@ -106,17 +106,6 @@ impl DataSmart {
         Ok(())
     }
 
-    fn delete_key(&mut self, key: ExactKey<&str>) {
-        // BitBake's delVar leaves an empty dictionary entry (even for a non-existent key).
-        // Record that position because expandVarref visits keys in insertion order.
-        self.state_mut().key_order.insert(key.to_owned());
-        self.remove_var_flags(key);
-
-        self.invalidate(Dependency::Variable(key));
-        self.unregister_overrides(key);
-        self.take_declaration(key);
-    }
-
     /// Replace references in stored values with the referenced variable's current unexpanded value.
     pub fn expand_varref<S: AsRef<str>>(&mut self, variable: S) -> DataSmartResult<()> {
         let variable = variable.as_ref();
@@ -197,33 +186,6 @@ impl DataSmart {
             parsing,
             expand,
             no_weak_default,
-        )
-    }
-
-    fn read_var(
-        &self,
-        key: ExactKey<&str>,
-        parsing: bool,
-        expand: bool,
-        no_weak_default: bool,
-    ) -> DataSmartResult<Option<Value>> {
-        #[cfg(feature = "python")]
-        let _scope = self.read_scope();
-        self.cached_read(
-            Dependency::Variable(key),
-            expand && !parsing && !no_weak_default,
-            || {
-                let Some(resolved) = self.resolve_var(key, parsing, no_weak_default)? else {
-                    return Ok(None);
-                };
-
-                if expand {
-                    self.expand_resolved(key, &resolved.value, resolved.pending_removals)
-                        .map(|expanded| Some(expanded.value))
-                } else {
-                    Ok(Some(resolved.value))
-                }
-            },
         )
     }
 
@@ -351,6 +313,17 @@ impl DataSmart {
         Ok(())
     }
 
+    fn delete_key(&mut self, key: ExactKey<&str>) {
+        // BitBake's delVar leaves an empty dictionary entry (even for a non-existent key).
+        // Record that position because expandVarref visits keys in insertion order.
+        self.state_mut().key_order.insert(key.to_owned());
+        self.remove_var_flags(key);
+
+        self.invalidate(Dependency::Variable(key));
+        self.unregister_overrides(key);
+        self.take_declaration(key);
+    }
+
     fn register_overrides(&mut self, key: ExactKey<&str>) {
         for (parent, selector) in override_parents(key) {
             let variants = self
@@ -424,6 +397,33 @@ impl DataSmart {
 
         #[cfg(not(feature = "python"))]
         &mut self.state
+    }
+
+    fn read_var(
+        &self,
+        key: ExactKey<&str>,
+        parsing: bool,
+        expand: bool,
+        no_weak_default: bool,
+    ) -> DataSmartResult<Option<Value>> {
+        #[cfg(feature = "python")]
+        let _scope = self.read_scope();
+        self.cached_read(
+            Dependency::Variable(key),
+            expand && !parsing && !no_weak_default,
+            || {
+                let Some(resolved) = self.resolve_var(key, parsing, no_weak_default)? else {
+                    return Ok(None);
+                };
+
+                if expand {
+                    self.expand_resolved(key, &resolved.value, resolved.pending_removals)
+                        .map(|expanded| Some(expanded.value))
+                } else {
+                    Ok(Some(resolved.value))
+                }
+            },
+        )
     }
 
     /// Return the variable's unexpanded value and any `:remove` expressions to apply after expansion.

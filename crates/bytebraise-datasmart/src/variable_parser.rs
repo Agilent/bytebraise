@@ -6,46 +6,6 @@ use regex::Regex;
 use std::borrow::Borrow;
 use std::sync::LazyLock;
 
-/// The declaration key with its qualifying override scope separated out.
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
-pub(crate) struct BaseKey(String);
-
-/// A complete variable key, including any colon-separated components.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub(crate) struct ExactKey<S = String>(S);
-
-impl<S: AsRef<str>> ExactKey<S> {
-    pub(crate) fn new(key: S) -> Self {
-        Self(key)
-    }
-
-    pub(crate) fn as_str(&self) -> &str {
-        self.0.as_ref()
-    }
-
-    pub(crate) fn into_inner(self) -> S {
-        self.0
-    }
-}
-
-impl ExactKey {
-    pub(crate) fn as_borrowed(&self) -> ExactKey<&str> {
-        ExactKey(self.as_str())
-    }
-}
-
-impl ExactKey<&str> {
-    pub(crate) fn to_owned(self) -> ExactKey {
-        ExactKey(self.0.to_owned())
-    }
-}
-
-impl Borrow<str> for ExactKey {
-    fn borrow(&self) -> &str {
-        self.as_str()
-    }
-}
-
 pub(crate) fn parse_variable<V: AsRef<str>>(var: V) -> VariableExpression {
     let var = var.as_ref();
     let captures = SETVAR_REGEX.captures(var);
@@ -127,6 +87,46 @@ pub(crate) fn split_scope(ExactKey(key): ExactKey<&str>) -> (BaseKey, Vec<String
         .map(String::from)
         .collect();
     (var_base, scope)
+}
+
+/// The declaration key with its qualifying override scope separated out.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub(crate) struct BaseKey(String);
+
+/// A complete variable key, including any colon-separated components.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub(crate) struct ExactKey<S = String>(S);
+
+impl<S: AsRef<str>> ExactKey<S> {
+    pub(crate) fn new(key: S) -> Self {
+        Self(key)
+    }
+
+    pub(crate) fn as_str(&self) -> &str {
+        self.0.as_ref()
+    }
+
+    pub(crate) fn into_inner(self) -> S {
+        self.0
+    }
+}
+
+impl ExactKey {
+    pub(crate) fn as_borrowed(&self) -> ExactKey<&str> {
+        ExactKey(self.as_str())
+    }
+}
+
+impl ExactKey<&str> {
+    pub(crate) fn to_owned(self) -> ExactKey {
+        ExactKey(self.0.to_owned())
+    }
+}
+
+impl Borrow<str> for ExactKey {
+    fn borrow(&self) -> &str {
+        self.as_str()
+    }
 }
 
 pub(crate) static BITBAKE_OVERRIDE_REGEX: LazyLock<Regex> =

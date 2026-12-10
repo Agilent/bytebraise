@@ -39,6 +39,14 @@ impl DataSmart {
         }
     }
 
+    pub(super) fn remove_var_flags(&mut self, key: ExactKey<&str>) {
+        if let Some(flags) = self.state_mut().varflags.remove(key.as_str()) {
+            for flag in flags.keys() {
+                self.invalidate(Dependency::VarFlag(key, flag));
+            }
+        }
+    }
+
     /// Read an ordinary flag as text, optionally expanding it.
     pub fn get_var_flag(
         &self,
@@ -126,14 +134,6 @@ impl DataSmart {
                 Ok(Some(value.clone()))
             },
         )
-    }
-
-    pub(super) fn remove_var_flags(&mut self, key: ExactKey<&str>) {
-        if let Some(flags) = self.state_mut().varflags.remove(key.as_str()) {
-            for flag in flags.keys() {
-                self.invalidate(Dependency::VarFlag(key, flag));
-            }
-        }
     }
 
     fn var_flag_mut(&mut self, key: ExactKey<&str>, flag: &str) -> &mut AssignedValue {
