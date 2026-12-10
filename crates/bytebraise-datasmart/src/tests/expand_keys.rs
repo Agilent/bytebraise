@@ -2,6 +2,23 @@
 use crate::{evaluate::eval, macros::get_var};
 
 #[test]
+fn an_unresolved_scoped_key_can_be_expanded_later() {
+    let key = "A:pn-${MISSING}";
+    let mut d = eval(r#"A:pn-${MISSING} = "value""#);
+
+    assert!(d.expand_keys().unwrap().is_empty());
+    assert_eq!(get_var!(&d, key).unwrap().as_deref(), Some("value"));
+
+    d.set_var("MISSING", "board", false).unwrap();
+    assert_eq!(d.expand_keys().unwrap(), [key]);
+    assert_eq!(get_var!(&d, key).unwrap(), None);
+    assert_eq!(
+        get_var!(&d, "A:pn-board").unwrap().as_deref(),
+        Some("value")
+    );
+}
+
+#[test]
 fn expanded_assignment_replaces_an_existing_value() {
     let mut d = eval(
         r#"

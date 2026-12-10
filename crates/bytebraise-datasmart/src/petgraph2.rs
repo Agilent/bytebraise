@@ -201,19 +201,6 @@ impl DataSmart {
             old_keys.push(old);
         }
 
-        // Check the remaining override scopes and operation filters.
-        for scopes in self.state.declarations.values() {
-            for (scope, variable) in scopes {
-                assert!(scope.iter().all(|part| !part.contains("${")));
-                assert!(
-                    variable
-                        .operations
-                        .iter()
-                        .all(|op| op.filter.iter().all(|part| !part.contains("${")))
-                );
-            }
-        }
-
         Ok(old_keys)
     }
 
