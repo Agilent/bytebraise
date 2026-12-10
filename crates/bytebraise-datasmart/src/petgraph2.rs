@@ -33,7 +33,6 @@ use bytebraise_util::split::ReplaceFallible;
 use bytebraise_util::split::{replace_all, split_filter_empty, split_keep};
 use indexmap::{IndexMap, IndexSet};
 use itertools::Itertools;
-use petgraph::dot::Dot;
 use petgraph::graph::NodeIndex;
 use petgraph::prelude::StableGraph;
 use petgraph::stable_graph::DefaultIx;
@@ -42,9 +41,6 @@ use scopeguard::{ScopeGuard, defer, guard};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Debug;
-use std::fs::File;
-use std::io::Write;
-use std::path::Path;
 use std::sync::LazyLock;
 #[cfg(feature = "python")]
 use std::{cell::Cell, rc::Rc};
@@ -344,12 +340,6 @@ impl DataSmart {
             .borrow_mut()
             .finish(true);
         Ok(result)
-    }
-
-    pub fn dump<P: AsRef<Path>>(&self, path: P) {
-        let mut f = File::create(path).unwrap();
-        let output = format!("{:?}", Dot::with_config(&self.state.ds, &[]));
-        f.write_all(output.as_bytes()).unwrap();
     }
 
     fn expand_resolved<'a>(
