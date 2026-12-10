@@ -4,44 +4,7 @@ use std::fmt::Debug;
 
 use crate::ast_token;
 
-ast_token!(Identifier, Identifier);
-ast_token!(Task, Task);
-ast_token!(Python, Python);
-ast_token!(Fakeroot, Fakeroot);
-ast_token!(DoubleQuotedValue, DoubleQuotedValue);
-ast_token!(SingleQuotedValue, SingleQuotedValue);
-ast_token!(Export, Export);
-ast_token!(UnquotedValue, UnquotedValue);
-ast_token!(DirectiveArgument, DirectiveArgument);
-
-ast_token!(Equals, Equals);
-ast_token!(EqualsPlus, EqualsPlus);
-ast_token!(EqualsDot, EqualsDot);
-ast_token!(DotEquals, DotEquals);
-ast_token!(PlusEquals, PlusEquals);
-ast_token!(DefaultEquals, DefaultEquals);
-ast_token!(WeakEquals, WeakEquals);
-ast_token!(ColonEquals, ColonEquals);
-
-ast_token!(PythonDefKeyword, PythonDefKeyword);
-ast_token!(PythonDefFunctionName, PythonDefFunctionName);
-ast_token!(PythonDefFunctionArgs, PythonDefFunctionArgs);
-ast_token!(Colon, Colon);
-ast_token!(PythonDefFunctionBody, PythonDefFunctionBody);
-
-ast_token!(Varflag, Varflag);
-
-ast_token!(Comment, Comment);
-
-impl Varflag {
-    pub fn value(&self) -> &str {
-        // Slice off the square brackets
-        let len = self.text().len();
-        &self.text()[1..len - 1]
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub enum AssignmentOperator {
     Equals(Equals),
     EqualsPlus(EqualsPlus),
@@ -93,5 +56,41 @@ impl AstToken for AssignmentOperator {
             AssignmentOperator::WeakEquals(it) => &it.syntax,
             AssignmentOperator::ColonEquals(it) => &it.syntax,
         }
+    }
+}
+
+ast_token!(Identifier, Identifier);
+ast_token!(Task, Task);
+ast_token!(Python, Python);
+ast_token!(Fakeroot, Fakeroot);
+ast_token!(DoubleQuotedValue, DoubleQuotedValue);
+ast_token!(SingleQuotedValue, SingleQuotedValue);
+ast_token!(Export, Export);
+ast_token!(UnquotedValue, UnquotedValue);
+ast_token!(DirectiveArgument, DirectiveArgument);
+
+ast_token!(Equals, Equals);
+ast_token!(EqualsPlus, EqualsPlus);
+ast_token!(EqualsDot, EqualsDot);
+ast_token!(DotEquals, DotEquals);
+ast_token!(PlusEquals, PlusEquals);
+ast_token!(DefaultEquals, DefaultEquals);
+ast_token!(WeakEquals, WeakEquals);
+ast_token!(ColonEquals, ColonEquals);
+
+ast_token!(PythonDefKeyword, PythonDefKeyword);
+ast_token!(PythonDefFunctionName, PythonDefFunctionName);
+ast_token!(PythonDefFunctionArgs, PythonDefFunctionArgs);
+ast_token!(Colon, Colon);
+ast_token!(PythonDefFunctionBody, PythonDefFunctionBody);
+
+ast_token!(Comment, Comment);
+
+ast_token!(Varflag, Varflag);
+impl Varflag {
+    pub fn value(&self) -> &str {
+        // Slice off the square brackets
+        let len = self.text().len();
+        &self.text()[1..len - 1]
     }
 }

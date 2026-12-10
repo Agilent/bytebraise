@@ -60,8 +60,8 @@ pub trait AstToken {
 #[macro_export]
 macro_rules! ast_node {
     ($ast:ident, $kind:ident) => {
-        #[derive(Debug, Clone, PartialEq, Eq, Hash)]
         #[repr(transparent)]
+        #[derive(Clone, Debug, Eq, Hash, PartialEq)]
         pub struct $ast {
             pub(crate) syntax: SyntaxNode,
         }
@@ -91,8 +91,8 @@ macro_rules! ast_node {
 #[macro_export]
 macro_rules! ast_token {
     ($ast:ident, $kind:ident) => {
-        #[derive(Debug, Clone, PartialEq, Eq, Hash)]
         #[repr(transparent)]
+        #[derive(Clone, Debug, Eq, Hash, PartialEq)]
         pub struct $ast {
             pub(crate) syntax: SyntaxToken,
         }
@@ -120,7 +120,7 @@ macro_rules! ast_token {
 }
 
 /// An iterator over `SyntaxNode` children of a particular AST type.
-#[derive(Debug, Clone)]
+#[derive(Clone, Debug)]
 pub struct AstChildren<N> {
     inner: SyntaxNodeChildren,
     ph: PhantomData<N>,

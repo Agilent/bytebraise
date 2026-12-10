@@ -5,60 +5,6 @@ use bytebraise_datasmart::petgraph2::DataSmart;
 use std::env::VarError;
 use std::path::{Path, PathBuf};
 
-pub fn find_top_dir() -> anyhow::Result<Option<PathBuf>> {
-    let mut data = DataSmart::new();
-    let bbpath = match std::env::var("BBPATH") {
-        Ok(value) => {
-            data.set_var("BBPATH", value.as_str(), false)?;
-            Some(value)
-        }
-        Err(VarError::NotPresent) => None,
-        Err(error) => return Err(error.into()),
-    };
-
-    if let Some(file) = find_config_file("bblayers.conf", &data)? {
-        return Ok(Some(config_root(&file)?.to_path_buf()));
-    }
-
-    if let Some(bbpath) = bbpath
-        && let Some(file) = which(bbpath, "conf/bitbake.conf", false, false)?
-    {
-        return Ok(Some(config_root(&file)?.to_path_buf()));
-    }
-
-    Ok(None)
-}
-
-fn config_root(file: &Path) -> anyhow::Result<&Path> {
-    file.parent().and_then(Path::parent).with_context(|| {
-        format!(
-            "configuration file has no root directory: {}",
-            file.display()
-        )
-    })
-}
-
-pub fn find_config_file(
-    config_file_name: &str,
-    data: &DataSmart,
-) -> anyhow::Result<Option<PathBuf>> {
-    let bbpath = data
-        .get_var("BBPATH", false, true, false)?
-        .unwrap_or_default();
-    let entries = bbpath.split(':').map(Path::new);
-    let cwd = std::env::current_dir()?;
-
-    for search_path in entries.chain(cwd.ancestors()) {
-        let candidate = search_path.join("conf").join(config_file_name);
-        if candidate.try_exists()? {
-            let candidate = candidate.canonicalize()?;
-            return Ok(Some(candidate));
-        }
-    }
-
-    Ok(None)
-}
-
 #[derive(Default)]
 pub struct CookerDataBuilder {
     data: DataSmart,
@@ -130,17 +76,65 @@ impl CookerDataBuilder {
     }
 }
 
+pub fn find_top_dir() -> anyhow::Result<Option<PathBuf>> {
+    let mut data = DataSmart::new();
+    let bbpath = match std::env::var("BBPATH") {
+        Ok(value) => {
+            data.set_var("BBPATH", value.as_str(), false)?;
+            Some(value)
+        }
+        Err(VarError::NotPresent) => None,
+        Err(error) => return Err(error.into()),
+    };
+
+    if let Some(file) = find_config_file("bblayers.conf", &data)? {
+        return Ok(Some(config_root(&file)?.to_path_buf()));
+    }
+
+    if let Some(bbpath) = bbpath
+        && let Some(file) = which(bbpath, "conf/bitbake.conf", false, false)?
+    {
+        return Ok(Some(config_root(&file)?.to_path_buf()));
+    }
+
+    Ok(None)
+}
+
+pub fn find_config_file(
+    config_file_name: &str,
+    data: &DataSmart,
+) -> anyhow::Result<Option<PathBuf>> {
+    let bbpath = data
+        .get_var("BBPATH", false, true, false)?
+        .unwrap_or_default();
+    let entries = bbpath.split(':').map(Path::new);
+    let cwd = std::env::current_dir()?;
+
+    for search_path in entries.chain(cwd.ancestors()) {
+        let candidate = search_path.join("conf").join(config_file_name);
+        if candidate.try_exists()? {
+            let candidate = candidate.canonicalize()?;
+            return Ok(Some(candidate));
+        }
+    }
+
+    Ok(None)
+}
+
+fn config_root(file: &Path) -> anyhow::Result<&Path> {
+    file.parent().and_then(Path::parent).with_context(|| {
+        format!(
+            "configuration file has no root directory: {}",
+            file.display()
+        )
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use bytebraise_datasmart::Value;
     use std::fs;
-
-    fn write(root: &Path, name: &str, contents: &str) {
-        let file = root.join(name);
-        fs::create_dir_all(file.parent().unwrap()).unwrap();
-        fs::write(file, contents).unwrap();
-    }
 
     #[test]
     fn configuration_loads_two_layers_then_the_base_and_inherited_classes() {
@@ -268,5 +262,11 @@ addtask smoke
             message.contains("required file missing.inc not found"),
             "{message}"
         );
+    }
+
+    fn write(root: &Path, name: &str, contents: &str) {
+        let file = root.join(name);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, contents).unwrap();
     }
 }

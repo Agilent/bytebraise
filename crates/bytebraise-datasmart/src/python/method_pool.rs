@@ -4,14 +4,6 @@ use pyo3::sync::PyOnceLock;
 use pyo3::types::PyDict;
 use std::ffi::CString;
 
-static METHOD_POOL: PyOnceLock<Py<PyDict>> = PyOnceLock::new();
-
-pub fn method_pool<'py>(py: Python<'py>) -> &'py Bound<'py, PyDict> {
-    METHOD_POOL
-        .get_or_init(py, || PyDict::new(py).unbind())
-        .bind(py)
-}
-
 pub fn compile_function<C: AsRef<str>>(name: &str, code: C) -> PyResult<()> {
     let mut code = code.as_ref().to_string();
     let name = name.trim();
@@ -26,3 +18,11 @@ pub fn compile_function<C: AsRef<str>>(name: &str, code: C) -> PyResult<()> {
         method_pool(py).set_item(name, function)
     })
 }
+
+pub fn method_pool<'py>(py: Python<'py>) -> &'py Bound<'py, PyDict> {
+    METHOD_POOL
+        .get_or_init(py, || PyDict::new(py).unbind())
+        .bind(py)
+}
+
+static METHOD_POOL: PyOnceLock<Py<PyDict>> = PyOnceLock::new();

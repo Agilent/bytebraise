@@ -9,11 +9,6 @@ use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-enum EditAction {
-    Add(String),
-    Remove(String),
-}
-
 pub struct ListVarEditor {
     root: Root,
     path: PathBuf,
@@ -115,4 +110,9 @@ impl ListVarEditor {
 
         Ok(())
     }
+}
+
+enum EditAction {
+    Add(String),
+    Remove(String),
 }

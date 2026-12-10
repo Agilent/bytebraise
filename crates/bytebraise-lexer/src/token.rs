@@ -1,6 +1,13 @@
 use thiserror::Error;
 
-#[derive(PartialEq, Eq, Debug, Clone)]
+pub fn make_fixed_str_token(kind: TokenKind) -> Token {
+    Token {
+        kind,
+        len: kind.get_fixed_str().unwrap().len(),
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Token {
     pub kind: TokenKind,
     /// Byte length of token
@@ -25,7 +32,7 @@ impl Token {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum TokenKind {
     Error(LexerError),
 
@@ -74,24 +81,6 @@ pub enum TokenKind {
     Varflag,
     WeakEquals,
     Whitespace,
-}
-
-#[derive(Error, Debug, Copy, Clone, Eq, PartialEq, Hash)]
-#[error("{kind}")]
-pub struct LexerError {
-    pub(super) kind: LexerErrorKind,
-}
-
-#[derive(Error, Debug, Eq, PartialEq, Copy, Clone, Hash)]
-pub enum LexerErrorKind {
-    #[error("TODO")]
-    UnterminatedPythonDefDeclaration,
-    #[error("TODO")]
-    UnterminatedQuotedValue,
-    #[error("TODO")]
-    UnterminatedLineContinuation,
-    #[error("TODO")]
-    UnparsedEmbeddedQuotes,
 }
 
 impl TokenKind {
@@ -157,11 +146,22 @@ impl TokenKind {
     }
 }
 
-pub fn make_fixed_str_token(kind: TokenKind) -> Token {
-    Token {
-        kind,
-        len: kind.get_fixed_str().unwrap().len(),
-    }
+#[derive(Clone, Copy, Debug, Eq, Error, Hash, PartialEq)]
+#[error("{kind}")]
+pub struct LexerError {
+    pub(super) kind: LexerErrorKind,
+}
+
+#[derive(Clone, Copy, Debug, Eq, Error, Hash, PartialEq)]
+pub enum LexerErrorKind {
+    #[error("TODO")]
+    UnterminatedPythonDefDeclaration,
+    #[error("TODO")]
+    UnterminatedQuotedValue,
+    #[error("TODO")]
+    UnterminatedLineContinuation,
+    #[error("TODO")]
+    UnparsedEmbeddedQuotes,
 }
 
 #[macro_export]

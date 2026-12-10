@@ -51,8 +51,8 @@ pub fn syntax_kind_for_token_kind(token_kind: TokenKind) -> SyntaxKind {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(u16)]
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum SyntaxKind {
     Error = 0,
 

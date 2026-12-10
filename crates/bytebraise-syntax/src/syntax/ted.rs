@@ -5,42 +5,78 @@
 use crate::syntax::syntax_node::{SyntaxElement, SyntaxNode, SyntaxToken};
 use std::{mem, ops::RangeInclusive};
 
-/// Utility trait to allow calling `ted` functions with references or owned
-/// nodes. Do not use outside of this module.
-pub trait Element {
-    fn syntax_element(self) -> SyntaxElement;
+pub fn append_child(node: &(impl Into<SyntaxNode> + Clone), child: impl Element) {
+    let position = Position::last_child_of(node);
+    insert(position, child);
 }
 
-impl<E: Element + Clone> Element for &'_ E {
-    fn syntax_element(self) -> SyntaxElement {
-        self.clone().syntax_element()
+pub fn append_child_raw(node: &(impl Into<SyntaxNode> + Clone), child: impl Element) {
+    let position = Position::last_child_of(node);
+    insert_raw(position, child);
+}
+
+pub fn insert(position: Position, elem: impl Element) {
+    insert_all(position, vec![elem.syntax_element()]);
+}
+
+pub fn insert_all(position: Position, elements: Vec<SyntaxElement>) {
+    insert_all_raw(position, elements);
+}
+
+pub fn insert_raw(position: Position, elem: impl Element) {
+    insert_all_raw(position, vec![elem.syntax_element()]);
+}
+
+pub fn insert_all_raw(position: Position, elements: Vec<SyntaxElement>) {
+    let (parent, index) = match position.repr {
+        PositionRepr::FirstChild(parent) => (parent, 0),
+        PositionRepr::After(child) => (child.parent().unwrap(), child.index() + 1),
+    };
+    parent.splice_children(index..index, elements);
+}
+
+pub fn remove_all_iter(range: impl IntoIterator<Item = SyntaxElement>) {
+    let mut it = range.into_iter();
+    if let Some(mut first) = it.next() {
+        match it.last() {
+            Some(mut last) => {
+                if first.index() > last.index() {
+                    mem::swap(&mut first, &mut last);
+                }
+                remove_all(first..=last);
+            }
+            None => remove(first),
+        }
     }
 }
-impl Element for SyntaxElement {
-    fn syntax_element(self) -> SyntaxElement {
-        self
-    }
+
+pub fn remove(elem: impl Element) {
+    elem.syntax_element().detach();
 }
-impl Element for SyntaxNode {
-    fn syntax_element(self) -> SyntaxElement {
-        self.into()
-    }
+
+pub fn remove_all(range: RangeInclusive<SyntaxElement>) {
+    replace_all(range, Vec::new());
 }
-impl Element for SyntaxToken {
-    fn syntax_element(self) -> SyntaxElement {
-        self.into()
-    }
+
+pub fn replace(old: impl Element, new: impl Element) {
+    replace_with_many(old, vec![new.syntax_element()]);
+}
+
+pub fn replace_with_many(old: impl Element, new: Vec<SyntaxElement>) {
+    let old = old.syntax_element();
+    replace_all(old.clone()..=old, new);
+}
+
+pub fn replace_all(range: RangeInclusive<SyntaxElement>, new: Vec<SyntaxElement>) {
+    let start = range.start().index();
+    let end = range.end().index();
+    let parent = range.start().parent().unwrap();
+    parent.splice_children(start..end + 1, new);
 }
 
 #[derive(Debug)]
 pub struct Position {
     repr: PositionRepr,
-}
-
-#[derive(Debug)]
-enum PositionRepr {
-    FirstChild(SyntaxNode),
-    After(SyntaxElement),
 }
 
 impl Position {
@@ -70,63 +106,38 @@ impl Position {
     }
 }
 
-pub fn insert(position: Position, elem: impl Element) {
-    insert_all(position, vec![elem.syntax_element()]);
-}
-pub fn insert_raw(position: Position, elem: impl Element) {
-    insert_all_raw(position, vec![elem.syntax_element()]);
-}
-pub fn insert_all(position: Position, elements: Vec<SyntaxElement>) {
-    insert_all_raw(position, elements);
-}
-pub fn insert_all_raw(position: Position, elements: Vec<SyntaxElement>) {
-    let (parent, index) = match position.repr {
-        PositionRepr::FirstChild(parent) => (parent, 0),
-        PositionRepr::After(child) => (child.parent().unwrap(), child.index() + 1),
-    };
-    parent.splice_children(index..index, elements);
+#[derive(Debug)]
+enum PositionRepr {
+    FirstChild(SyntaxNode),
+    After(SyntaxElement),
 }
 
-pub fn remove(elem: impl Element) {
-    elem.syntax_element().detach();
+/// Utility trait to allow calling `ted` functions with references or owned
+/// nodes. Do not use outside of this module.
+pub trait Element {
+    fn syntax_element(self) -> SyntaxElement;
 }
-pub fn remove_all(range: RangeInclusive<SyntaxElement>) {
-    replace_all(range, Vec::new());
-}
-pub fn remove_all_iter(range: impl IntoIterator<Item = SyntaxElement>) {
-    let mut it = range.into_iter();
-    if let Some(mut first) = it.next() {
-        match it.last() {
-            Some(mut last) => {
-                if first.index() > last.index() {
-                    mem::swap(&mut first, &mut last);
-                }
-                remove_all(first..=last);
-            }
-            None => remove(first),
-        }
+
+impl<E: Element + Clone> Element for &'_ E {
+    fn syntax_element(self) -> SyntaxElement {
+        self.clone().syntax_element()
     }
 }
 
-pub fn replace(old: impl Element, new: impl Element) {
-    replace_with_many(old, vec![new.syntax_element()]);
-}
-pub fn replace_with_many(old: impl Element, new: Vec<SyntaxElement>) {
-    let old = old.syntax_element();
-    replace_all(old.clone()..=old, new);
-}
-pub fn replace_all(range: RangeInclusive<SyntaxElement>, new: Vec<SyntaxElement>) {
-    let start = range.start().index();
-    let end = range.end().index();
-    let parent = range.start().parent().unwrap();
-    parent.splice_children(start..end + 1, new);
+impl Element for SyntaxElement {
+    fn syntax_element(self) -> SyntaxElement {
+        self
+    }
 }
 
-pub fn append_child(node: &(impl Into<SyntaxNode> + Clone), child: impl Element) {
-    let position = Position::last_child_of(node);
-    insert(position, child);
+impl Element for SyntaxNode {
+    fn syntax_element(self) -> SyntaxElement {
+        self.into()
+    }
 }
-pub fn append_child_raw(node: &(impl Into<SyntaxNode> + Clone), child: impl Element) {
-    let position = Position::last_child_of(node);
-    insert_raw(position, child);
+
+impl Element for SyntaxToken {
+    fn syntax_element(self) -> SyntaxElement {
+        self.into()
+    }
 }

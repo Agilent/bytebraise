@@ -5,60 +5,6 @@ use itertools::Itertools;
 use regex::Regex;
 use std::sync::LazyLock;
 
-pub(crate) static BITBAKE_OVERRIDE_REGEX: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^[a-z0-9]+").unwrap());
-
-static SETVAR_REGEX: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^(?P<base>.*?)(?P<keyword>:append|:prepend|:remove)(?::(?P<add>[^A-Z]*))?$")
-        .unwrap()
-});
-
-#[derive(Eq, PartialEq, Debug, Clone)]
-pub(crate) struct VariableExpression {
-    pub(crate) var_base: String,
-    /// Override components that qualify the owning variable.
-    pub(crate) scope: Vec<String>,
-    pub(crate) kind: VariableExpressionKind,
-}
-
-pub(crate) fn scoped_key(base: &str, scope: &[String]) -> String {
-    std::iter::once(base)
-        .chain(scope.iter().map(String::as_str))
-        .join(":")
-}
-
-#[derive(Eq, PartialEq, Debug, Clone)]
-pub(crate) enum VariableExpressionKind {
-    /// e.g. B:scope:append:filter = "V"
-    OverrideOperation {
-        /// The override operator embedded in the variable expression - different from the
-        /// operator of the parent statement, which is =, +=, =+, etc.
-        operator: OverrideOperator,
-        /// Sequence conforming to [^A-Z]*
-        /// In real bitbake, this is called the 'add' group in __setvar_regexp__.
-        filter: IndexSet<String>,
-    },
-    /// e.g. B = "V"
-    ///      B:scope = "V"
-    Assignment,
-}
-
-/// Split a literal key into its base and qualifying override components.
-pub(crate) fn split_scope(key: &str) -> (String, Vec<String>) {
-    let parts = key.split(':').collect_vec();
-    let scope_start = parts[1..]
-        .iter()
-        .rposition(|part| !BITBAKE_OVERRIDE_REGEX.is_match(part))
-        .map_or(1, |index| index + 2);
-    let var_base = parts[..scope_start].join(":");
-    let scope = parts[scope_start..]
-        .iter()
-        .copied()
-        .map(String::from)
-        .collect();
-    (var_base, scope)
-}
-
 pub(crate) fn parse_variable<V: AsRef<str>>(var: V) -> VariableExpression {
     let var = var.as_ref();
     let captures = SETVAR_REGEX.captures(var);
@@ -93,6 +39,60 @@ pub(crate) fn parse_variable<V: AsRef<str>>(var: V) -> VariableExpression {
         kind,
     }
 }
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct VariableExpression {
+    pub(crate) var_base: String,
+    /// Override components that qualify the owning variable.
+    pub(crate) scope: Vec<String>,
+    pub(crate) kind: VariableExpressionKind,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum VariableExpressionKind {
+    /// e.g. B:scope:append:filter = "V"
+    OverrideOperation {
+        /// The override operator embedded in the variable expression - different from the
+        /// operator of the parent statement, which is =, +=, =+, etc.
+        operator: OverrideOperator,
+        /// Sequence conforming to [^A-Z]*
+        /// In real bitbake, this is called the 'add' group in __setvar_regexp__.
+        filter: IndexSet<String>,
+    },
+    /// e.g. B = "V"
+    ///      B:scope = "V"
+    Assignment,
+}
+
+pub(crate) fn scoped_key(base: &str, scope: &[String]) -> String {
+    std::iter::once(base)
+        .chain(scope.iter().map(String::as_str))
+        .join(":")
+}
+
+/// Split a literal key into its base and qualifying override components.
+pub(crate) fn split_scope(key: &str) -> (String, Vec<String>) {
+    let parts = key.split(':').collect_vec();
+    let scope_start = parts[1..]
+        .iter()
+        .rposition(|part| !BITBAKE_OVERRIDE_REGEX.is_match(part))
+        .map_or(1, |index| index + 2);
+    let var_base = parts[..scope_start].join(":");
+    let scope = parts[scope_start..]
+        .iter()
+        .copied()
+        .map(String::from)
+        .collect();
+    (var_base, scope)
+}
+
+pub(crate) static BITBAKE_OVERRIDE_REGEX: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[a-z0-9]+").unwrap());
+
+static SETVAR_REGEX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^(?P<base>.*?)(?P<keyword>:append|:prepend|:remove)(?::(?P<add>[^A-Z]*))?$")
+        .unwrap()
+});
 
 #[cfg(test)]
 mod test {

@@ -7,11 +7,6 @@ use bytebraise_datasmart::petgraph2::DataSmart;
 use bytebraise_syntax::parser::parse_bitbake_from_str;
 use clap::Parser;
 
-#[derive(Parser)]
-struct Opts {
-    file: PathBuf,
-}
-
 fn main() {
     let opts = Opts::parse();
     let mut data = String::new();
@@ -28,4 +23,9 @@ fn main() {
     let mut d = DataSmart::new();
     parsed.evaluate(&mut d).unwrap();
     println!("{d:?}");
+}
+
+#[derive(Parser)]
+struct Opts {
+    file: PathBuf,
 }

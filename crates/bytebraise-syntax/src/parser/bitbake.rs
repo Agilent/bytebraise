@@ -7,36 +7,66 @@ use crate::syntax::syntax_node::SyntaxNode;
 use bytebraise_lexer::lexer::tokenize;
 use rowan::{Checkpoint, GreenNodeBuilder};
 
+// TODO error messages
+pub fn parse_bitbake_from_str(input: &str) -> Root {
+    let mut start = 0;
+    let tokens = tokenize(input).into_iter().map(|token| {
+        let text = &input[start..start + token.len];
+        start += token.len;
+        (syntax_kind_for_token_kind(token.kind), text)
+    });
+
+    let ast = Parser {
+        builder: GreenNodeBuilder::new(),
+        iter: tokens.peekable(),
+    }
+    .parse();
+
+    Root::cast(ast).unwrap()
+}
+
 struct Parser<'text, I: Iterator<Item = (SyntaxKind, &'text str)>> {
     builder: GreenNodeBuilder<'static>,
     iter: Peekable<I>,
 }
 
 impl<'text, I: Iterator<Item = (SyntaxKind, &'text str)>> Parser<'text, I> {
-    fn eat_ws(&mut self) {
-        while self
-            .iter
-            .peek()
-            .map(|&(t, _)| t == SyntaxKind::Whitespace)
-            .unwrap_or(false)
-        {
-            self.bump();
-        }
+    fn parse(mut self) -> SyntaxNode {
+        self.builder.start_node(SyntaxKind::RootNode.into());
+        while self.parse_next() {}
+        self.builder.finish_node();
+
+        SyntaxNode::new_root(self.builder.finish())
     }
 
-    fn peek(&mut self) -> Option<SyntaxKind> {
-        self.eat_ws();
-        self.iter.peek().map(|&(t, _)| t)
-    }
+    fn parse_next(&mut self) -> bool {
+        match self.peek() {
+            Some(token) => match token {
+                SyntaxKind::Newline | SyntaxKind::Comment => {
+                    self.bump();
+                    true
+                }
+                SyntaxKind::Export => self.parse_export(),
+                SyntaxKind::Include | SyntaxKind::Require => self.parse_include_or_require(),
+                SyntaxKind::Identifier => self.parse_assignment_or_task(None, false),
+                SyntaxKind::Python => self.python_keyword(),
+                SyntaxKind::Fakeroot => self.fakeroot_keyword(),
+                SyntaxKind::Unset => self.parse_unset_node(),
+                SyntaxKind::ExportFunctions => self.parse_export_functions_node(),
+                SyntaxKind::Inherit => self.parse_inherit_node(),
+                SyntaxKind::PythonDefKeyword => self.parse_python_def_function_node(),
+                SyntaxKind::AddTask => self.parse_add_task_node(),
+                SyntaxKind::DelTask => self.parse_del_task_node(),
+                SyntaxKind::AddHandler => self.parse_add_handler_node(),
+                SyntaxKind::AddPyLib => self.parse_add_py_lib_node(),
 
-    fn peek_no_ws(&mut self) -> Option<SyntaxKind> {
-        self.iter.peek().map(|&(t, _)| t)
-    }
+                _ => panic!("{token:?}"),
+            },
 
-    fn bump(&mut self) {
-        if let Some((token, string)) = self.iter.next() {
-            self.builder.token(token.into(), string);
-        }
+            None => return false,
+        };
+
+        true
     }
 
     fn parse_include_or_require(&mut self) -> bool {
@@ -87,108 +117,6 @@ impl<'text, I: Iterator<Item = (SyntaxKind, &'text str)>> Parser<'text, I> {
         }
 
         self.builder.finish_node();
-        true
-    }
-
-    fn parse_assignment_or_task(
-        &mut self,
-        task_checkpoint: Option<Checkpoint>,
-        maybe_anonymous_python: bool,
-    ) -> bool {
-        let checkpoint = self.builder.checkpoint();
-        if !self.parse_identifier_expression() && !maybe_anonymous_python {
-            return false; // TODO
-        }
-
-        if self.allow(SyntaxKind::OpenParenthesis) {
-            // TODO check no varflag with task
-
-            self.expect(SyntaxKind::CloseParenthesis);
-            self.expect(SyntaxKind::Task);
-            let checkpoint = task_checkpoint.unwrap_or(checkpoint);
-            self.builder
-                .start_node_at(checkpoint, SyntaxKind::TaskNode.into());
-            self.builder.finish_node();
-            return true;
-        } else {
-            assert!(task_checkpoint.is_none(), "required a task in this context")
-        };
-
-        // Has to be an assignment
-        self.builder
-            .start_node_at(checkpoint, SyntaxKind::AssignmentNode.into());
-        match self.peek() {
-            Some(t) if t.is_assignment_operator() => self.bump(),
-            _ => panic!(),
-        }
-        match self.peek() {
-            Some(SyntaxKind::DoubleQuotedValue | SyntaxKind::SingleQuotedValue) => self.bump(),
-            _ => panic!(),
-        }
-        self.builder.finish_node();
-
-        true
-    }
-
-    fn expect(&mut self, token: SyntaxKind) {
-        // TODO don't panic, instead add an error token and continue?
-        assert!(
-            self.allow(token),
-            "expected {:?}, got {:?}",
-            token,
-            self.peek()
-        );
-    }
-
-    fn allow_no_ws(&mut self, token: SyntaxKind) -> bool {
-        if Some(token) == self.peek_no_ws() {
-            self.bump();
-            return true;
-        }
-
-        false
-    }
-
-    fn allow(&mut self, token: SyntaxKind) -> bool {
-        if Some(token) == self.peek() {
-            self.bump();
-            return true;
-        }
-
-        false
-    }
-
-    fn parse_identifier_expression(&mut self) -> bool {
-        self.eat_ws();
-
-        let checkpoint = self.builder.checkpoint();
-        if self.allow(SyntaxKind::Identifier) {
-            self.builder
-                .start_node_at(checkpoint, SyntaxKind::IdentifierExpressionNode.into());
-            self.allow_no_ws(SyntaxKind::Varflag);
-            self.builder.finish_node();
-            self.eat_ws();
-            return true;
-        }
-
-        false
-    }
-
-    fn python_keyword(&mut self) -> bool {
-        let checkpoint = self.builder.checkpoint();
-        self.expect(SyntaxKind::Python);
-        // TODO: can anonymous python funcs be fakeroot?
-        self.allow(SyntaxKind::Fakeroot);
-        self.parse_assignment_or_task(Some(checkpoint), true);
-        true
-    }
-
-    fn fakeroot_keyword(&mut self) -> bool {
-        let checkpoint = self.builder.checkpoint();
-        self.expect(SyntaxKind::Fakeroot);
-        // TODO: can anonymous python funcs be fakeroot?
-        let maybe_anonymous_python = self.allow(SyntaxKind::Python);
-        self.parse_assignment_or_task(Some(checkpoint), maybe_anonymous_python);
         true
     }
 
@@ -276,61 +204,133 @@ impl<'text, I: Iterator<Item = (SyntaxKind, &'text str)>> Parser<'text, I> {
         true
     }
 
-    fn parse_next(&mut self) -> bool {
-        match self.peek() {
-            Some(token) => match token {
-                SyntaxKind::Newline | SyntaxKind::Comment => {
-                    self.bump();
-                    true
-                }
-                SyntaxKind::Export => self.parse_export(),
-                SyntaxKind::Include | SyntaxKind::Require => self.parse_include_or_require(),
-                SyntaxKind::Identifier => self.parse_assignment_or_task(None, false),
-                SyntaxKind::Python => self.python_keyword(),
-                SyntaxKind::Fakeroot => self.fakeroot_keyword(),
-                SyntaxKind::Unset => self.parse_unset_node(),
-                SyntaxKind::ExportFunctions => self.parse_export_functions_node(),
-                SyntaxKind::Inherit => self.parse_inherit_node(),
-                SyntaxKind::PythonDefKeyword => self.parse_python_def_function_node(),
-                SyntaxKind::AddTask => self.parse_add_task_node(),
-                SyntaxKind::DelTask => self.parse_del_task_node(),
-                SyntaxKind::AddHandler => self.parse_add_handler_node(),
-                SyntaxKind::AddPyLib => self.parse_add_py_lib_node(),
+    fn python_keyword(&mut self) -> bool {
+        let checkpoint = self.builder.checkpoint();
+        self.expect(SyntaxKind::Python);
+        // TODO: can anonymous python funcs be fakeroot?
+        self.allow(SyntaxKind::Fakeroot);
+        self.parse_assignment_or_task(Some(checkpoint), true);
+        true
+    }
 
-                _ => panic!("{token:?}"),
-            },
+    fn fakeroot_keyword(&mut self) -> bool {
+        let checkpoint = self.builder.checkpoint();
+        self.expect(SyntaxKind::Fakeroot);
+        // TODO: can anonymous python funcs be fakeroot?
+        let maybe_anonymous_python = self.allow(SyntaxKind::Python);
+        self.parse_assignment_or_task(Some(checkpoint), maybe_anonymous_python);
+        true
+    }
 
-            None => return false,
+    fn parse_assignment_or_task(
+        &mut self,
+        task_checkpoint: Option<Checkpoint>,
+        maybe_anonymous_python: bool,
+    ) -> bool {
+        let checkpoint = self.builder.checkpoint();
+        if !self.parse_identifier_expression() && !maybe_anonymous_python {
+            return false; // TODO
+        }
+
+        if self.allow(SyntaxKind::OpenParenthesis) {
+            // TODO check no varflag with task
+
+            self.expect(SyntaxKind::CloseParenthesis);
+            self.expect(SyntaxKind::Task);
+            let checkpoint = task_checkpoint.unwrap_or(checkpoint);
+            self.builder
+                .start_node_at(checkpoint, SyntaxKind::TaskNode.into());
+            self.builder.finish_node();
+            return true;
+        } else {
+            assert!(task_checkpoint.is_none(), "required a task in this context")
         };
+
+        // Has to be an assignment
+        self.builder
+            .start_node_at(checkpoint, SyntaxKind::AssignmentNode.into());
+        match self.peek() {
+            Some(t) if t.is_assignment_operator() => self.bump(),
+            _ => panic!(),
+        }
+        match self.peek() {
+            Some(SyntaxKind::DoubleQuotedValue | SyntaxKind::SingleQuotedValue) => self.bump(),
+            _ => panic!(),
+        }
+        self.builder.finish_node();
 
         true
     }
 
-    fn parse(mut self) -> SyntaxNode {
-        self.builder.start_node(SyntaxKind::RootNode.into());
-        while self.parse_next() {}
-        self.builder.finish_node();
+    fn parse_identifier_expression(&mut self) -> bool {
+        self.eat_ws();
 
-        SyntaxNode::new_root(self.builder.finish())
+        let checkpoint = self.builder.checkpoint();
+        if self.allow(SyntaxKind::Identifier) {
+            self.builder
+                .start_node_at(checkpoint, SyntaxKind::IdentifierExpressionNode.into());
+            self.allow_no_ws(SyntaxKind::Varflag);
+            self.builder.finish_node();
+            self.eat_ws();
+            return true;
+        }
+
+        false
     }
-}
 
-// TODO error messages
-pub fn parse_bitbake_from_str(input: &str) -> Root {
-    let mut start = 0;
-    let tokens = tokenize(input).into_iter().map(|token| {
-        let text = &input[start..start + token.len];
-        start += token.len;
-        (syntax_kind_for_token_kind(token.kind), text)
-    });
-
-    let ast = Parser {
-        builder: GreenNodeBuilder::new(),
-        iter: tokens.peekable(),
+    fn expect(&mut self, token: SyntaxKind) {
+        // TODO don't panic, instead add an error token and continue?
+        assert!(
+            self.allow(token),
+            "expected {:?}, got {:?}",
+            token,
+            self.peek()
+        );
     }
-    .parse();
 
-    Root::cast(ast).unwrap()
+    fn allow(&mut self, token: SyntaxKind) -> bool {
+        if Some(token) == self.peek() {
+            self.bump();
+            return true;
+        }
+
+        false
+    }
+
+    fn allow_no_ws(&mut self, token: SyntaxKind) -> bool {
+        if Some(token) == self.peek_no_ws() {
+            self.bump();
+            return true;
+        }
+
+        false
+    }
+
+    fn peek(&mut self) -> Option<SyntaxKind> {
+        self.eat_ws();
+        self.iter.peek().map(|&(t, _)| t)
+    }
+
+    fn peek_no_ws(&mut self) -> Option<SyntaxKind> {
+        self.iter.peek().map(|&(t, _)| t)
+    }
+
+    fn eat_ws(&mut self) {
+        while self
+            .iter
+            .peek()
+            .map(|&(t, _)| t == SyntaxKind::Whitespace)
+            .unwrap_or(false)
+        {
+            self.bump();
+        }
+    }
+
+    fn bump(&mut self) {
+        if let Some((token, string)) = self.iter.next() {
+            self.builder.token(token.into(), string);
+        }
+    }
 }
 
 #[cfg(test)]

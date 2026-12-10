@@ -3,13 +3,18 @@
 
 use crate::syntax::syntax_kind::SyntaxKind;
 
-impl From<SyntaxKind> for rowan::SyntaxKind {
-    fn from(kind: SyntaxKind) -> Self {
-        Self(kind as u16)
-    }
-}
+#[allow(unused)]
+pub type SyntaxElement = rowan::NodeOrToken<SyntaxNode, SyntaxToken>;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub type SyntaxNode = rowan::SyntaxNode<Lang>;
+
+#[allow(unused)]
+pub type SyntaxToken = rowan::SyntaxToken<Lang>;
+
+#[allow(unused)]
+pub type SyntaxNodeChildren = rowan::SyntaxNodeChildren<Lang>;
+
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum Lang {}
 
 impl rowan::Language for Lang {
@@ -23,10 +28,8 @@ impl rowan::Language for Lang {
     }
 }
 
-pub type SyntaxNode = rowan::SyntaxNode<Lang>;
-#[allow(unused)]
-pub type SyntaxToken = rowan::SyntaxToken<Lang>;
-#[allow(unused)]
-pub type SyntaxElement = rowan::NodeOrToken<SyntaxNode, SyntaxToken>;
-#[allow(unused)]
-pub type SyntaxNodeChildren = rowan::SyntaxNodeChildren<Lang>;
+impl From<SyntaxKind> for rowan::SyntaxKind {
+    fn from(kind: SyntaxKind) -> Self {
+        Self(kind as u16)
+    }
+}

@@ -98,10 +98,11 @@ pub mod macros;
 pub mod petgraph2;
 #[cfg(feature = "python")]
 pub mod python;
-#[cfg(test)]
-mod tests;
 mod value;
+pub use value::Value;
+
 pub mod variable_operation;
 mod variable_parser;
 
-pub use value::Value;
+#[cfg(test)]
+mod tests;

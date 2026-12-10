@@ -13,68 +13,13 @@ use crate::syntax::make;
 use crate::syntax::syntax_kind::SyntaxKind;
 use crate::syntax::syntax_node::SyntaxToken;
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub enum QuotedValue {
     SingleQuoted(SingleQuotedValue),
     DoubleQuoted(DoubleQuotedValue),
 }
 
-impl AstToken for QuotedValue {
-    fn can_cast(token: SyntaxKind) -> bool
-    where
-        Self: Sized,
-    {
-        matches!(
-            token,
-            SyntaxKind::DoubleQuotedValue | SyntaxKind::SingleQuotedValue
-        )
-    }
-
-    fn cast(syntax: SyntaxToken) -> Option<Self>
-    where
-        Self: Sized,
-    {
-        let ret = match syntax.kind() {
-            SyntaxKind::DoubleQuotedValue => {
-                QuotedValue::DoubleQuoted(DoubleQuotedValue { syntax })
-            }
-            SyntaxKind::SingleQuotedValue => {
-                QuotedValue::SingleQuoted(SingleQuotedValue { syntax })
-            }
-            _ => return None,
-        };
-
-        Some(ret)
-    }
-
-    fn syntax(&self) -> &SyntaxToken {
-        match self {
-            QuotedValue::DoubleQuoted(it) => &it.syntax,
-            QuotedValue::SingleQuoted(it) => &it.syntax,
-        }
-    }
-}
-
 impl QuotedValue {
-    pub fn text_range_between_quotes(&self) -> TextRange {
-        let range = self.syntax().text_range();
-        let quote_size = TextSize::of("\"");
-        let (start, end) = (range.start() + quote_size, range.end() - quote_size);
-        TextRange::new(start, end)
-    }
-
-    pub fn raw_value(&self) -> &str {
-        &self.text()[self.text_range_between_quotes() - self.syntax().text_range().start()]
-    }
-
-    pub fn lines(&self) -> impl Iterator<Item = &str> {
-        self.line_ranges().into_iter().map(move |range| {
-            let start_offset = self.syntax().text_range().start();
-            let absolute_range = range - start_offset;
-            &self.text()[absolute_range]
-        })
-    }
-
     pub fn sorted_lines(&self) -> Self {
         let vals = self
             .lines()
@@ -91,6 +36,14 @@ impl QuotedValue {
     pub fn value(&self) -> Cow<'_, str> {
         // Handle escaped newlines
         self.raw_value().cow_replace("\\\n", "")
+    }
+
+    pub fn lines(&self) -> impl Iterator<Item = &str> {
+        self.line_ranges().into_iter().map(move |range| {
+            let start_offset = self.syntax().text_range().start();
+            let absolute_range = range - start_offset;
+            &self.text()[absolute_range]
+        })
     }
 
     /// Source ranges of the lines separated by escaped newlines.
@@ -141,5 +94,52 @@ impl QuotedValue {
                 )
             })
             .collect::<Vec<_>>()
+    }
+
+    pub fn raw_value(&self) -> &str {
+        &self.text()[self.text_range_between_quotes() - self.syntax().text_range().start()]
+    }
+
+    pub fn text_range_between_quotes(&self) -> TextRange {
+        let range = self.syntax().text_range();
+        let quote_size = TextSize::of("\"");
+        let (start, end) = (range.start() + quote_size, range.end() - quote_size);
+        TextRange::new(start, end)
+    }
+}
+
+impl AstToken for QuotedValue {
+    fn can_cast(token: SyntaxKind) -> bool
+    where
+        Self: Sized,
+    {
+        matches!(
+            token,
+            SyntaxKind::DoubleQuotedValue | SyntaxKind::SingleQuotedValue
+        )
+    }
+
+    fn cast(syntax: SyntaxToken) -> Option<Self>
+    where
+        Self: Sized,
+    {
+        let ret = match syntax.kind() {
+            SyntaxKind::DoubleQuotedValue => {
+                QuotedValue::DoubleQuoted(DoubleQuotedValue { syntax })
+            }
+            SyntaxKind::SingleQuotedValue => {
+                QuotedValue::SingleQuoted(SingleQuotedValue { syntax })
+            }
+            _ => return None,
+        };
+
+        Some(ret)
+    }
+
+    fn syntax(&self) -> &SyntaxToken {
+        match self {
+            QuotedValue::DoubleQuoted(it) => &it.syntax,
+            QuotedValue::SingleQuoted(it) => &it.syntax,
+        }
     }
 }

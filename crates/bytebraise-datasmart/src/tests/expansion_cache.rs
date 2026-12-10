@@ -2,11 +2,6 @@ use super::{DataSmart, Dependency};
 use crate::Value;
 use crate::{errors::DataSmartError, evaluate::eval, macros::get_var};
 
-fn cached(data: &DataSmart, key: Dependency<'_>) -> Option<Option<Value>> {
-    let cache = data.state.expansion_cache.borrow();
-    cache.value(cache.index(key)?).cloned()
-}
-
 #[test]
 fn snapshots_copy_declarations_with_independent_caches_and_mutations() {
     let mut source = eval(
@@ -463,4 +458,9 @@ A:b = "variant"
     assert_eq!(get_var!(&d, "NEW_MODE").unwrap().as_deref(), Some("b"));
     assert_eq!(get_var!(&d, "MODE").unwrap(), None);
     assert_eq!(get_var!(&d, "A").unwrap().as_deref(), Some("base"));
+}
+
+fn cached(data: &DataSmart, key: Dependency<'_>) -> Option<Option<Value>> {
+    let cache = data.state.expansion_cache.borrow();
+    cache.value(cache.index(key)?).cloned()
 }

@@ -3,11 +3,11 @@ use crate::lexer::token::T;
 
 #[cfg(test)]
 use crate::assert_tokenizes_as;
+mod keywords;
+mod mock;
 #[cfg(test)]
 use crate::lexer::tests::mock::TokenMock;
 
-mod keywords;
-mod mock;
 mod quoted_values;
 
 #[test]

@@ -4,19 +4,6 @@ use petgraph::graph::NodeIndex;
 use petgraph::stable_graph::StableDiGraph;
 use std::collections::{HashMap, HashSet};
 
-#[derive(Clone, Copy)]
-pub(super) enum Dependency<'a> {
-    Variable(&'a str),
-    VarFlag(&'a str, &'a str),
-    ActiveOverrides,
-}
-
-#[derive(Debug)]
-struct Observation {
-    owner: NodeIndex,
-    dependencies: HashSet<NodeIndex>,
-}
-
 #[derive(Debug)]
 pub(super) struct ExpansionCache {
     // An outer None is a cache miss. A cached None means the lookup found no value.
@@ -27,30 +14,7 @@ pub(super) struct ExpansionCache {
     observations: Vec<Observation>,
 }
 
-impl Default for ExpansionCache {
-    fn default() -> Self {
-        let mut graph = StableDiGraph::new();
-        let overrides = graph.add_node(None);
-
-        Self {
-            graph,
-            variables: HashMap::new(),
-            flags: HashMap::new(),
-            overrides,
-            observations: Vec::new(),
-        }
-    }
-}
-
 impl ExpansionCache {
-    pub(super) fn index(&self, key: Dependency<'_>) -> Option<NodeIndex> {
-        match key {
-            Dependency::Variable(var) => self.variables.get(var).copied(),
-            Dependency::VarFlag(var, flag) => self.flags.get(var)?.get(flag).copied(),
-            Dependency::ActiveOverrides => Some(self.overrides),
-        }
-    }
-
     pub(super) fn node(&mut self, key: Dependency<'_>) -> NodeIndex {
         if let Some(index) = self.index(key) {
             return index;
@@ -70,10 +34,6 @@ impl ExpansionCache {
             Dependency::ActiveOverrides => unreachable!(),
         }
         index
-    }
-
-    pub(super) fn value(&self, node: NodeIndex) -> Option<&Option<Value>> {
-        self.graph[node].as_ref()
     }
 
     pub(super) fn store(&mut self, node: NodeIndex, value: Option<Value>) {
@@ -133,4 +93,44 @@ impl ExpansionCache {
         }
         visited.contains(&self.overrides)
     }
+
+    pub(super) fn index(&self, key: Dependency<'_>) -> Option<NodeIndex> {
+        match key {
+            Dependency::Variable(var) => self.variables.get(var).copied(),
+            Dependency::VarFlag(var, flag) => self.flags.get(var)?.get(flag).copied(),
+            Dependency::ActiveOverrides => Some(self.overrides),
+        }
+    }
+
+    pub(super) fn value(&self, node: NodeIndex) -> Option<&Option<Value>> {
+        self.graph[node].as_ref()
+    }
+}
+
+impl Default for ExpansionCache {
+    fn default() -> Self {
+        let mut graph = StableDiGraph::new();
+        let overrides = graph.add_node(None);
+
+        Self {
+            graph,
+            variables: HashMap::new(),
+            flags: HashMap::new(),
+            overrides,
+            observations: Vec::new(),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Dependency<'a> {
+    Variable(&'a str),
+    VarFlag(&'a str, &'a str),
+    ActiveOverrides,
+}
+
+#[derive(Debug)]
+struct Observation {
+    owner: NodeIndex,
+    dependencies: HashSet<NodeIndex>,
 }

@@ -16,21 +16,71 @@ use std::rc::Rc;
 
 mod fixups;
 mod method_pool;
-
 pub use method_pool::compile_function;
+
+pub(crate) fn eval_inline(data: &DataSmart, expression: &str) -> DataSmartResult<String> {
+    Python::attach(|py| {
+        static SETUP: PyOnceLock<()> = PyOnceLock::new();
+        let sys = py.import("sys")?;
+        SETUP.get_or_try_init(py, || -> DataSmartResult<()> {
+            sys.setattr(
+                "argv",
+                vec![std::env::current_exe()?.to_string_lossy().into_owned()],
+            )?;
+            Ok(())
+        })?;
+
+        let globals = [
+            ("os", py.import("os")?),
+            ("bb", bb_module(py)?),
+            ("time", py.import("time")?),
+            ("sys", sys),
+            ("__builtins__", py.import("builtins")?),
+        ]
+        .into_py_dict(py)?;
+        globals.update(method_pool::method_pool(py).as_mapping())?;
+
+        let view = Rc::new(RefCell::new(Some(data.python_read_handle())));
+        defer! { view.borrow_mut().take(); }
+        let d = Py::new(
+            py,
+            PyDataSmart {
+                data: Rc::clone(&view),
+            },
+        )?;
+        let locals = [("d", d)].into_py_dict(py)?;
+        let code = CString::new(expression[3..expression.len() - 1].trim()).map_err(PyErr::from)?;
+
+        match py.eval(&code, Some(&globals), Some(&locals)) {
+            Ok(result) => Ok(result.str()?.to_str()?.to_owned()),
+            Err(error) if error.is_instance_of::<PySyntaxError>(py) => {
+                let message = error.value(py).str()?;
+                let message = message.to_str()?;
+                if message.contains("EOL while scanning string literal")
+                    || message.starts_with("unterminated string literal")
+                {
+                    return Ok(expression.to_owned());
+                }
+
+                Err(DataSmartError::PythonSyntaxError { source: error }.into())
+            }
+            Err(error) => {
+                if let Some(traceback) = error
+                    .traceback(py)
+                    .and_then(|traceback| traceback.format().ok())
+                {
+                    return Err(anyhow::Error::from(error).context(traceback));
+                }
+
+                Err(error.into())
+            }
+        }
+    })
+}
 
 #[pyclass(unsendable)]
 struct PyDataSmart {
     data: Rc<RefCell<Option<DataSmart>>>,
-}
-
-impl PyDataSmart {
-    fn read<T>(&self, f: impl FnOnce(&DataSmart) -> PyResult<T>) -> PyResult<T> {
-        let data = self.data.borrow();
-        f(data.as_ref().ok_or_else(|| {
-            PyRuntimeError::new_err("datastore view was used outside its expansion")
-        })?)
-    }
 }
 
 #[allow(non_snake_case)]
@@ -103,18 +153,56 @@ impl PyDataSmart {
     }
 }
 
-impl<'py> IntoPyObject<'py> for Value {
-    type Target = PyAny;
-    type Output = Bound<'py, PyAny>;
-    type Error = PyErr;
-
-    fn into_pyobject(self, py: Python<'py>) -> PyResult<Self::Output> {
-        match self {
-            Self::Text(text) => text.into_bound_py_any(py),
-            Self::Bool(value) => value.into_bound_py_any(py),
-            Self::Integer(value) => value.into_bound_py_any(py),
-        }
+impl PyDataSmart {
+    fn read<T>(&self, f: impl FnOnce(&DataSmart) -> PyResult<T>) -> PyResult<T> {
+        let data = self.data.borrow();
+        f(data.as_ref().ok_or_else(|| {
+            PyRuntimeError::new_err("datastore view was used outside its expansion")
+        })?)
     }
+}
+
+fn bb_module(py: Python<'_>) -> PyResult<Bound<'_, PyModule>> {
+    static BB: PyOnceLock<Py<PyModule>> = PyOnceLock::new();
+    let module = BB.get_or_try_init(py, || -> PyResult<_> {
+        let bb = PyModule::new(py, "bb")?;
+        let utils = PyModule::new(py, "utils")?;
+        utils.add_function(wrap_pyfunction!(which, &utils)?)?;
+        utils.add_function(wrap_pyfunction!(contains, &utils)?)?;
+        bb.add_submodule(&utils)?;
+
+        let parse = PyModule::new(py, "parse")?;
+        parse.add_function(wrap_pyfunction!(vars_from_file, &parse)?)?;
+        bb.add_submodule(&parse)?;
+
+        Ok(bb.unbind())
+    })?;
+    Ok(module.bind(py).clone())
+}
+
+#[pyfunction]
+#[pyo3(signature = (path, item, direction = 0, history = false, executable = false))]
+fn which(path: Option<&str>, item: &str, direction: u8, history: bool, executable: bool) -> String {
+    let _ = (path, item, direction, history, executable);
+    // The existing Python proof of concept does not search paths yet.
+    String::new()
+}
+
+#[pyfunction]
+fn contains<'a>(
+    variable: &str,
+    checkvalues: &str,
+    truevalue: &'a str,
+    falsevalue: &'a str,
+    d: &PyDataSmart,
+) -> PyResult<&'a str> {
+    d.read(|data| {
+        Ok(if data.contains_words(variable, checkvalues)? {
+            truevalue
+        } else {
+            falsevalue
+        })
+    })
 }
 
 #[pyfunction]
@@ -150,105 +238,16 @@ fn vars_from_file(
     Ok(values)
 }
 
-#[pyfunction]
-#[pyo3(signature = (path, item, direction = 0, history = false, executable = false))]
-fn which(path: Option<&str>, item: &str, direction: u8, history: bool, executable: bool) -> String {
-    let _ = (path, item, direction, history, executable);
-    // The existing Python proof of concept does not search paths yet.
-    String::new()
-}
+impl<'py> IntoPyObject<'py> for Value {
+    type Target = PyAny;
+    type Output = Bound<'py, PyAny>;
+    type Error = PyErr;
 
-#[pyfunction]
-fn contains<'a>(
-    variable: &str,
-    checkvalues: &str,
-    truevalue: &'a str,
-    falsevalue: &'a str,
-    d: &PyDataSmart,
-) -> PyResult<&'a str> {
-    d.read(|data| {
-        Ok(if data.contains_words(variable, checkvalues)? {
-            truevalue
-        } else {
-            falsevalue
-        })
-    })
-}
-
-fn bb_module(py: Python<'_>) -> PyResult<Bound<'_, PyModule>> {
-    static BB: PyOnceLock<Py<PyModule>> = PyOnceLock::new();
-    let module = BB.get_or_try_init(py, || -> PyResult<_> {
-        let bb = PyModule::new(py, "bb")?;
-        let utils = PyModule::new(py, "utils")?;
-        utils.add_function(wrap_pyfunction!(which, &utils)?)?;
-        utils.add_function(wrap_pyfunction!(contains, &utils)?)?;
-        bb.add_submodule(&utils)?;
-
-        let parse = PyModule::new(py, "parse")?;
-        parse.add_function(wrap_pyfunction!(vars_from_file, &parse)?)?;
-        bb.add_submodule(&parse)?;
-
-        Ok(bb.unbind())
-    })?;
-    Ok(module.bind(py).clone())
-}
-
-pub(crate) fn eval_inline(data: &DataSmart, expression: &str) -> DataSmartResult<String> {
-    Python::attach(|py| {
-        static SETUP: PyOnceLock<()> = PyOnceLock::new();
-        let sys = py.import("sys")?;
-        SETUP.get_or_try_init(py, || -> DataSmartResult<()> {
-            sys.setattr(
-                "argv",
-                vec![std::env::current_exe()?.to_string_lossy().into_owned()],
-            )?;
-            Ok(())
-        })?;
-
-        let globals = [
-            ("os", py.import("os")?),
-            ("bb", bb_module(py)?),
-            ("time", py.import("time")?),
-            ("sys", sys),
-            ("__builtins__", py.import("builtins")?),
-        ]
-        .into_py_dict(py)?;
-        globals.update(method_pool::method_pool(py).as_mapping())?;
-
-        let view = Rc::new(RefCell::new(Some(data.python_read_handle())));
-        defer! { view.borrow_mut().take(); }
-        let d = Py::new(
-            py,
-            PyDataSmart {
-                data: Rc::clone(&view),
-            },
-        )?;
-        let locals = [("d", d)].into_py_dict(py)?;
-        let code = CString::new(expression[3..expression.len() - 1].trim()).map_err(PyErr::from)?;
-
-        match py.eval(&code, Some(&globals), Some(&locals)) {
-            Ok(result) => Ok(result.str()?.to_str()?.to_owned()),
-            Err(error) if error.is_instance_of::<PySyntaxError>(py) => {
-                let message = error.value(py).str()?;
-                let message = message.to_str()?;
-                if message.contains("EOL while scanning string literal")
-                    || message.starts_with("unterminated string literal")
-                {
-                    return Ok(expression.to_owned());
-                }
-
-                Err(DataSmartError::PythonSyntaxError { source: error }.into())
-            }
-            Err(error) => {
-                if let Some(traceback) = error
-                    .traceback(py)
-                    .and_then(|traceback| traceback.format().ok())
-                {
-                    return Err(anyhow::Error::from(error).context(traceback));
-                }
-
-                Err(error.into())
-            }
+    fn into_pyobject(self, py: Python<'py>) -> PyResult<Self::Output> {
+        match self {
+            Self::Text(text) => text.into_bound_py_any(py),
+            Self::Bool(value) => value.into_bound_py_any(py),
+            Self::Integer(value) => value.into_bound_py_any(py),
         }
-    })
+    }
 }

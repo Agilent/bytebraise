@@ -10,11 +10,6 @@ use clap::Parser;
 
 use bytebraise_datasmart::get_var;
 
-#[derive(Parser)]
-struct Opts {
-    file: PathBuf,
-}
-
 fn main() -> DataSmartResult<()> {
     let opts = Opts::parse();
     let mut data = String::new();
@@ -32,4 +27,9 @@ fn main() -> DataSmartResult<()> {
     let v = get_var!(&d, "BBLAYERS")?;
     dbg!(v);
     Ok(())
+}
+
+#[derive(Parser)]
+struct Opts {
+    file: PathBuf,
 }

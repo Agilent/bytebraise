@@ -2,7 +2,9 @@
 use pyo3::{PyErr, exceptions::PyRuntimeError};
 use thiserror::Error;
 
-#[derive(Error, Debug)]
+pub type DataSmartResult<T> = anyhow::Result<T>;
+
+#[derive(Debug, Error)]
 pub enum DataSmartError {
     #[error("Expected text for {key}, found {actual}")]
     ExpectedText { key: String, actual: &'static str },
@@ -14,8 +16,6 @@ pub enum DataSmartError {
     #[error("A variable references itself")]
     RecursiveReferenceError { var: String },
 }
-
-pub type DataSmartResult<T> = anyhow::Result<T>;
 
 #[cfg(feature = "python")]
 impl From<DataSmartError> for PyErr {

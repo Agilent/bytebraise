@@ -14,6 +14,16 @@ use bytebraise_syntax::syntax::ast::{AstNode, AstToken};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+pub fn parse_config_file(file: impl AsRef<Path>, data: &mut DataSmart) -> DataSmartResult<()> {
+    let mut metadata = Metadata::new(data);
+    let file = metadata.resolve_file(file.as_ref())?;
+    metadata.evaluate_file(file)
+}
+
+pub fn inherit(class: impl AsRef<Path>, data: &mut DataSmart) -> DataSmartResult<()> {
+    Metadata::new(data).inherit(class.as_ref())
+}
+
 pub trait Evaluate {
     fn evaluate(&self, data: &mut DataSmart) -> DataSmartResult<()>;
 }
@@ -76,16 +86,6 @@ impl Evaluate for PythonDef {
         data.set_var(name, body, true)?;
         Ok(())
     }
-}
-
-pub fn parse_config_file(file: impl AsRef<Path>, data: &mut DataSmart) -> DataSmartResult<()> {
-    let mut metadata = Metadata::new(data);
-    let file = metadata.resolve_file(file.as_ref())?;
-    metadata.evaluate_file(file)
-}
-
-pub fn inherit(class: impl AsRef<Path>, data: &mut DataSmart) -> DataSmartResult<()> {
-    Metadata::new(data).inherit(class.as_ref())
 }
 
 struct Metadata<'a> {
@@ -162,23 +162,6 @@ impl<'a> Metadata<'a> {
         Ok(())
     }
 
-    fn bbpath(&self) -> DataSmartResult<String> {
-        Ok(self
-            .data
-            .get_var("BBPATH", false, true, false)?
-            .unwrap_or_default())
-    }
-
-    fn resolve_file(&self, file: &Path) -> DataSmartResult<PathBuf> {
-        if file.is_absolute() {
-            return Ok(file.to_path_buf());
-        }
-
-        let bbpath = self.bbpath()?;
-        which(&bbpath, file, false, false)?
-            .with_context(|| format!("{} not found in BBPATH ({bbpath})", file.display()))
-    }
-
     fn evaluate_file(&mut self, file: PathBuf) -> DataSmartResult<()> {
         let file = file
             .canonicalize()
@@ -231,6 +214,23 @@ impl<'a> Metadata<'a> {
             .resolve_file(&file)
             .with_context(|| format!("finding class {}", class.display()))?;
         self.evaluate_file(file)
+    }
+
+    fn resolve_file(&self, file: &Path) -> DataSmartResult<PathBuf> {
+        if file.is_absolute() {
+            return Ok(file.to_path_buf());
+        }
+
+        let bbpath = self.bbpath()?;
+        which(&bbpath, file, false, false)?
+            .with_context(|| format!("{} not found in BBPATH ({bbpath})", file.display()))
+    }
+
+    fn bbpath(&self) -> DataSmartResult<String> {
+        Ok(self
+            .data
+            .get_var("BBPATH", false, true, false)?
+            .unwrap_or_default())
     }
 }
 
