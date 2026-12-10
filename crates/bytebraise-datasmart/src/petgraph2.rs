@@ -21,7 +21,7 @@ Major todos:
 
 use crate::Value;
 use crate::errors::DataSmartResult;
-use crate::expansion_cache::{Dependency, ExpansionCache};
+use crate::expansion_cache::{Dependency, DependencyNodeIndex, ExpansionCache};
 use crate::overrides::{
     ActiveOverrides, OverrideRegistration, override_parents, select_override, split_overrides,
 };
@@ -31,7 +31,6 @@ use crate::variable_parser::{BaseKey, ExactKey, parse_variable, scoped_key, spli
 use anyhow::{Context, bail};
 use indexmap::IndexSet;
 use itertools::Itertools;
-use petgraph::graph::NodeIndex;
 use scopeguard::{ScopeGuard, defer, guard};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -622,7 +621,7 @@ impl DataSmart {
 
     fn observe_dependencies<T>(
         &self,
-        node: NodeIndex,
+        node: DependencyNodeIndex,
         evaluate: impl FnOnce() -> DataSmartResult<T>,
     ) -> DataSmartResult<T> {
         self.state.expansion_cache.borrow_mut().begin(node);

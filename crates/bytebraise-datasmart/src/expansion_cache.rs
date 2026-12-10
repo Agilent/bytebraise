@@ -5,23 +5,27 @@ use petgraph::graph::NodeIndex;
 use petgraph::stable_graph::StableDiGraph;
 use std::collections::{HashMap, HashSet};
 
+/// Identifies a variable, flag, or the active override set in the expansion dependency graph.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub(super) struct DependencyNodeIndex(NodeIndex);
+
 #[derive(Debug)]
 pub(super) struct ExpansionCache {
     // An outer None is a cache miss. A cached None means the lookup found no value.
     graph: StableDiGraph<Option<Option<Value>>, ()>,
-    variables: HashMap<ExactKey, NodeIndex>,
-    flags: HashMap<ExactKey, HashMap<String, NodeIndex>>,
-    overrides: NodeIndex,
+    variables: HashMap<ExactKey, DependencyNodeIndex>,
+    flags: HashMap<ExactKey, HashMap<String, DependencyNodeIndex>>,
+    overrides: DependencyNodeIndex,
     observations: Vec<Observation>,
 }
 
 impl ExpansionCache {
-    pub(super) fn node(&mut self, key: Dependency<'_>) -> NodeIndex {
+    pub(super) fn node(&mut self, key: Dependency<'_>) -> DependencyNodeIndex {
         if let Some(index) = self.index(key) {
             return index;
         }
 
-        let index = self.graph.add_node(None);
+        let index = DependencyNodeIndex(self.graph.add_node(None));
         match key {
             Dependency::Variable(var) => {
                 self.variables.insert(var.to_owned(), index);
@@ -37,11 +41,11 @@ impl ExpansionCache {
         index
     }
 
-    pub(super) fn store(&mut self, node: NodeIndex, value: Option<Value>) {
-        self.graph[node] = Some(value);
+    pub(super) fn store(&mut self, node: DependencyNodeIndex, value: Option<Value>) {
+        self.graph[node.0] = Some(value);
     }
 
-    pub(super) fn begin(&mut self, owner: NodeIndex) {
+    pub(super) fn begin(&mut self, owner: DependencyNodeIndex) {
         self.observations.push(Observation {
             owner,
             dependencies: HashSet::new(),
@@ -62,7 +66,7 @@ impl ExpansionCache {
 
     pub(super) fn finish(&mut self, success: bool) {
         let Observation {
-            owner,
+            owner: DependencyNodeIndex(owner),
             dependencies,
         } = self.observations.pop().unwrap();
         if !success {
@@ -73,7 +77,7 @@ impl ExpansionCache {
         while let Some(edge) = edges.next_edge(&self.graph) {
             self.graph.remove_edge(edge);
         }
-        for dependency in dependencies {
+        for DependencyNodeIndex(dependency) in dependencies {
             self.graph.add_edge(owner, dependency, ());
         }
     }
@@ -88,14 +92,18 @@ impl ExpansionCache {
         let mut visited = HashSet::new();
         while let Some(node) = pending.pop() {
             if visited.insert(node) {
-                self.graph[node] = None;
-                pending.extend(self.graph.neighbors_directed(node, Incoming));
+                self.graph[node.0] = None;
+                pending.extend(
+                    self.graph
+                        .neighbors_directed(node.0, Incoming)
+                        .map(DependencyNodeIndex),
+                );
             }
         }
         visited.contains(&self.overrides)
     }
 
-    pub(super) fn index(&self, key: Dependency<'_>) -> Option<NodeIndex> {
+    pub(super) fn index(&self, key: Dependency<'_>) -> Option<DependencyNodeIndex> {
         match key {
             Dependency::Variable(var) => self.variables.get(var.as_str()).copied(),
             Dependency::VarFlag(var, flag) => self.flags.get(var.as_str())?.get(flag).copied(),
@@ -103,15 +111,15 @@ impl ExpansionCache {
         }
     }
 
-    pub(super) fn value(&self, node: NodeIndex) -> Option<&Option<Value>> {
-        self.graph[node].as_ref()
+    pub(super) fn value(&self, node: DependencyNodeIndex) -> Option<&Option<Value>> {
+        self.graph[node.0].as_ref()
     }
 }
 
 impl Default for ExpansionCache {
     fn default() -> Self {
         let mut graph = StableDiGraph::new();
-        let overrides = graph.add_node(None);
+        let overrides = DependencyNodeIndex(graph.add_node(None));
 
         Self {
             graph,
@@ -132,6 +140,6 @@ pub(super) enum Dependency<'a> {
 
 #[derive(Debug)]
 struct Observation {
-    owner: NodeIndex,
-    dependencies: HashSet<NodeIndex>,
+    owner: DependencyNodeIndex,
+    dependencies: HashSet<DependencyNodeIndex>,
 }
