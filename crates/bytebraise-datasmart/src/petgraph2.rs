@@ -1,5 +1,5 @@
 /*!
-Experimental implementation of BitBake data_smart with an ordered list of statements per variable.
+Experimental implementation of BitBake data_smart with scoped variable declarations and dependency-based caching.
 
 Implemented:
     - setVar/getVar/delVar
@@ -23,11 +23,9 @@ use crate::Value;
 use crate::errors::{DataSmartError, DataSmartResult};
 use crate::expansion_cache::{Dependency, ExpansionCache};
 use crate::macros::get_var;
-use crate::variable_operation::{NormalOperator, Operator, OverrideOperator};
+use crate::variable_operation::{NormalOperator, OverrideOperator};
 use crate::variable_parser::VariableExpressionKind::{Assignment, OverrideOperation};
-use crate::variable_parser::{
-    BITBAKE_OVERRIDE_REGEX, StatementNode2, parse_statement, parse_variable,
-};
+use crate::variable_parser::{BITBAKE_OVERRIDE_REGEX, parse_variable, scoped_key, split_scope};
 use anyhow::{Context, bail};
 #[cfg(feature = "python")]
 use bytebraise_util::split::ReplaceFallible;
@@ -67,12 +65,12 @@ pub struct DataSmart {
 
 #[derive(Debug, Default)]
 struct Store {
-    // Statements for each base variable and all its override scopes, in declaration order.
-    declarations: HashMap<String, Vec<StatementNode2>>,
+    // Base variable -> override scope -> declarations for that exact key.
+    declarations: HashMap<String, HashMap<Vec<String>, ScopedVariable>>,
     // expand_varref uses insertion order. Deleted keys keep their place.
     key_order: IndexSet<String>,
     // Ordinary flags use literal keys, including colons, and can exist without a variable value.
-    varflags: HashMap<String, HashMap<String, VarFlag>>,
+    varflags: HashMap<String, HashMap<String, AssignedValue>>,
     override_registrations: HashMap<String, Vec<OverrideRegistration>>,
     expansion_cache: RefCell<ExpansionCache>,
     expanding_vars: RefCell<HashSet<String>>,
@@ -100,9 +98,30 @@ enum PythonExpansion {
 }
 
 #[derive(Clone, Debug, Default)]
-struct VarFlag {
+struct AssignedValue {
     value: Option<Value>,
     weak_default: Option<Value>,
+}
+
+impl AssignedValue {
+    fn get(&self, no_weak_default: bool) -> Option<&Value> {
+        self.value
+            .as_ref()
+            .or_else(|| self.weak_default.as_ref().filter(|_| !no_weak_default))
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+struct ScopedVariable {
+    content: AssignedValue,
+    operations: Vec<DeferredOperation>,
+}
+
+#[derive(Clone, Debug)]
+struct DeferredOperation {
+    operator: OverrideOperator,
+    filter: IndexSet<String>,
+    value: Value,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -408,7 +427,15 @@ impl DataSmart {
         parsing: bool,
         normal_operator: NormalOperator,
     ) -> DataSmartResult<()> {
-        self.set_var_value_ex(var, Value::Text(value.into()), parsing, normal_operator)
+        let var = var.into();
+        let Some(value) = normal_operator
+            .evaluate_rhs(value.into(), || self.get_var_value(&var, true, false, true))?
+        else {
+            // A ?= on a detached variant still registers it with its parents.
+            self.register_overrides(&var);
+            return Ok(());
+        };
+        self.set_var_value_ex(var, Value::Text(value), parsing, normal_operator)
     }
 
     #[tracing::instrument(skip(self), ret)]
@@ -420,36 +447,39 @@ impl DataSmart {
         normal_operator: NormalOperator,
     ) -> DataSmartResult<()> {
         let var = var.into();
-
-        let Some(stmt_node) = parse_statement(&var, normal_operator, value) else {
+        let parsed = parse_variable(&var);
+        if matches!(parsed.kind, OverrideOperation { .. })
+            && normal_operator == NormalOperator::WeakDefault
+        {
             return Ok(());
-        };
+        }
+
         let runtime_assignment =
-            !parsing && stmt_node.resolved_operator() == Operator::Normal(NormalOperator::Assign);
+            !parsing && parsed.kind == Assignment && normal_operator == NormalOperator::Assign;
         if runtime_assignment {
             self.clear_runtime_overrides(&var)?;
         }
 
-        let assignment_key = stmt_node.lhs.assignment_key();
+        let assignment_key = scoped_key(&parsed.var_base, &parsed.scope);
         self.register_overrides(&assignment_key);
-        let statements = self
-            .state_mut()
-            .declarations
-            .entry(stmt_node.lhs.var_base.clone())
-            .or_default();
+        let variable = self.declaration_mut(parsed.var_base, parsed.scope);
         if runtime_assignment {
-            statements.retain(|stmt| {
-                stmt.lhs.scope != stmt_node.lhs.scope
-                    || stmt.resolved_operator() == Operator::Normal(NormalOperator::WeakDefault)
-            });
-        } else if normal_operator == NormalOperator::Assign {
-            statements.retain(|stmt| {
-                stmt.resolved_operator() != Operator::Normal(NormalOperator::Assign)
-                    || stmt_node.lhs != stmt.lhs
-            });
+            variable.operations.clear();
+        }
+        match parsed.kind {
+            Assignment if normal_operator == NormalOperator::WeakDefault => {
+                variable.content.weak_default = Some(value);
+            }
+            Assignment => variable.content.value = Some(value),
+            OverrideOperation { operator, filter } => {
+                variable.operations.push(DeferredOperation {
+                    operator,
+                    filter,
+                    value,
+                });
+            }
         }
 
-        statements.push(stmt_node);
         self.invalidate(Dependency::Variable(&assignment_key));
         self.state_mut().key_order.insert(assignment_key);
 
@@ -520,7 +550,7 @@ impl DataSmart {
         self.invalidate(Dependency::VarFlag(var, flag));
     }
 
-    fn var_flag_mut(&mut self, var: &str, flag: &str) -> &mut VarFlag {
+    fn var_flag_mut(&mut self, var: &str, flag: &str) -> &mut AssignedValue {
         let state = self.state_mut();
         state.key_order.insert(var.to_owned());
         state
@@ -574,8 +604,7 @@ impl DataSmart {
                     return Ok(None);
                 };
 
-                let weak_default = stored.weak_default.as_ref().filter(|_| !no_weak_default);
-                let Some(value) = stored.value.as_ref().or(weak_default) else {
+                let Some(value) = stored.get(no_weak_default) else {
                     return Ok(None);
                 };
 
@@ -769,19 +798,9 @@ impl DataSmart {
         self.state_mut().key_order.insert(var.to_owned());
         self.remove_var_flags(var);
 
-        let parsed = parse_variable(var);
-
-        // Deleting a literal key like "TEST:append" leaves deferred operations on TEST intact.
-        if matches!(parsed.kind, OverrideOperation { .. }) {
-            return Ok(());
-        }
-
         self.invalidate(Dependency::Variable(var));
         self.unregister_overrides(var);
-
-        if let Some(statements) = self.state_mut().declarations.get_mut(&parsed.var_base) {
-            statements.retain(|stmt| stmt.lhs.scope != parsed.scope);
-        }
+        self.take_declaration(var);
 
         Ok(())
     }
@@ -799,25 +818,38 @@ impl DataSmart {
             bail!("Calling renameVar with equivalent keys {old} is invalid");
         }
 
-        self.rename_key(old, new, true);
-        Ok(())
+        self.rename_key(old, new, true)
     }
 
-    fn rename_key(&mut self, old: &str, new: &str, recurse: bool) {
+    fn rename_key(&mut self, old: &str, new: &str, recurse: bool) -> DataSmartResult<()> {
         if old == new {
-            return;
+            return Ok(());
         }
 
         let registrations = self.state.override_registrations.get(old).cloned();
-        let moved_assignment = self.move_statements(old, new);
-        if moved_assignment.is_none() && registrations.is_none() {
-            return;
+        let source = self.take_declaration(old);
+        if source.is_none() && registrations.is_none() {
+            return Ok(());
         }
 
         self.invalidate(Dependency::Variable(old));
         self.invalidate(Dependency::Variable(new));
-        if moved_assignment == Some(true) {
-            self.register_overrides(&parse_variable(new).assignment_key());
+
+        let source = source.unwrap_or_default();
+        let value = source.content.value.or(source.content.weak_default);
+        let moved_value = value.is_some();
+        if let Some(value) = value {
+            self.set_var_value(new, value, true)?;
+        }
+
+        // The raw value of a rename to X:append appends to X. Deferred operations
+        // belong to the literal destination key, just like BitBake's operator flags.
+        if !source.operations.is_empty() {
+            let (base, scope) = split_scope(new);
+            self.declaration_mut(base, scope)
+                .operations
+                .extend(source.operations);
+            self.state_mut().key_order.insert(new.to_owned());
         }
 
         if let Some(registrations) = registrations {
@@ -836,76 +868,38 @@ impl DataSmart {
                     });
 
                 if recurse {
-                    self.rename_key(&entry.key, &destination, true);
+                    self.rename_key(&entry.key, &destination, true)?;
                 }
             }
         }
 
-        if moved_assignment != Some(true) {
+        if !moved_value {
             self.register_overrides(new);
         }
         self.unregister_overrides(old);
         self.remove_var_flags(old);
         self.state_mut().key_order.insert(old.to_owned());
+        Ok(())
     }
 
-    // Return whether the moved statements included an assignment to the exact source key.
-    fn move_statements(&mut self, old: &str, new: &str) -> Option<bool> {
-        let old_parsed = parse_variable(old);
-        let new_parsed = parse_variable(new);
+    fn declaration_mut(&mut self, base: String, scope: Vec<String>) -> &mut ScopedVariable {
+        self.state_mut()
+            .declarations
+            .entry(base)
+            .or_default()
+            .entry(scope)
+            .or_default()
+    }
 
-        // Override operations belong to their base variable; they are not standalone keys.
-        if matches!(old_parsed.kind, OverrideOperation { .. }) {
-            return None;
+    fn take_declaration(&mut self, key: &str) -> Option<ScopedVariable> {
+        let (base, scope) = split_scope(key);
+        let declarations = &mut self.state_mut().declarations;
+        let scopes = declarations.get_mut(&base)?;
+        let variable = scopes.remove(&scope)?;
+        if scopes.is_empty() {
+            declarations.remove(&base);
         }
-
-        let old_base = &old_parsed.var_base;
-        let new_base = &new_parsed.var_base;
-
-        let state = self.state_mut();
-        let old_statements = state.declarations.get_mut(old_base)?;
-        let mut moved_assignment = false;
-        let statements_to_move: Vec<_> = old_statements
-            .extract_if(.., |stmt| stmt.lhs.scope == old_parsed.scope)
-            .map(|mut stmt| {
-                match stmt.lhs.kind {
-                    Assignment => {
-                        stmt.lhs = new_parsed.clone();
-                        moved_assignment = true;
-                    }
-                    OverrideOperation { .. } => {
-                        stmt.lhs.var_base.clone_from(new_base);
-                        stmt.lhs.scope.clone_from(&new_parsed.scope);
-                    }
-                }
-                stmt
-            })
-            .collect();
-
-        if statements_to_move.is_empty() {
-            return None;
-        }
-
-        if old_base != new_base && old_statements.is_empty() {
-            state.declarations.remove(old_base);
-        }
-
-        let destination = state.declarations.entry(new_base.clone()).or_default();
-        if moved_assignment && matches!(new_parsed.kind, Assignment) {
-            destination.retain(|stmt| {
-                !matches!(stmt.lhs.kind, Assignment) || stmt.lhs.scope != new_parsed.scope
-            });
-        }
-        destination.extend(statements_to_move);
-
-        // A destination like TEST:append writes to TEST.
-        let destination_key = new_parsed.assignment_key();
-        if destination_key != new {
-            self.invalidate(Dependency::Variable(&destination_key));
-        }
-        self.state_mut().key_order.insert(destination_key);
-
-        Some(moved_assignment)
+        Some(variable)
     }
 
     /// Replace references in stored values with the referenced variable's current unexpanded value.
@@ -953,15 +947,20 @@ impl DataSmart {
         let mut old_keys = Vec::with_capacity(renames.len());
         for (old, new) in renames {
             tracing::trace!(%old, %new, "Rename expanded key");
-            self.rename_key(&old, &new, false);
+            self.rename_key(&old, &new, false)?;
             old_keys.push(old);
         }
 
-        // Sanity check: did we actually expand everything?
-        for stmt in self.state.declarations.values().flatten() {
-            let o = stmt.lhs.override_string();
-            if !o.is_empty() {
-                assert!(!o.contains("${"));
+        // Check the remaining override scopes and operation filters.
+        for scopes in self.state.declarations.values() {
+            for (scope, variable) in scopes {
+                assert!(scope.iter().all(|part| !part.contains("${")));
+                assert!(
+                    variable
+                        .operations
+                        .iter()
+                        .all(|op| op.filter.iter().all(|part| !part.contains("${")))
+                );
             }
         }
 
@@ -1067,37 +1066,39 @@ impl DataSmart {
         )
     }
 
+    /// Return the variable's unexpanded value and any `:remove` expressions to apply after expansion.
+    /// During parsing, read the exact key's explicit value or its weak default if allowed.
+    /// For a normal read, select the active override variant if one applies, then apply
+    /// matching `:append` and `:prepend` operations.
     fn resolve_var(
         &self,
         var: &str,
         parsing: bool,
         no_weak_default: bool,
     ) -> DataSmartResult<Option<ResolvedValue<'_>>> {
-        let parsed = parse_variable(var);
+        let (base, scope) = split_scope(var);
+        let variable = self
+            .state
+            .declarations
+            .get(&base)
+            .and_then(|scopes| scopes.get(&scope));
+        let raw_value = variable.and_then(|v| v.content.get(no_weak_default));
+        let operations = variable.map_or(&[][..], |v| v.operations.as_slice());
+        let registrations = self
+            .state
+            .override_registrations
+            .get(var)
+            .map(Vec::as_slice)
+            .unwrap_or_default();
 
-        // If an override-style operator is present, then it will never match so return None
-        // TODO: what if someone adds one to OVERRIDES?
-        if matches!(parsed.kind, OverrideOperation { .. }) {
-            return Ok(None);
+        if parsing || (operations.is_empty() && registrations.is_empty()) {
+            return Ok(raw_value.cloned().map(|value| ResolvedValue {
+                value,
+                pending_removals: HashSet::new(),
+            }));
         }
 
-        let statements = self.state.declarations.get(&parsed.var_base);
-        let registrations = self.state.override_registrations.get(var);
-        if statements.is_none() && registrations.is_none() {
-            return Ok(None);
-        }
-
-        let scoped_statements = statements
-            .into_iter()
-            .flatten()
-            .filter(|statement| statement.lhs.scope == parsed.scope);
-        let uses_overrides = !parsing
-            && (registrations.is_some_and(|entries| !entries.is_empty())
-                || scoped_statements.clone().any(|statement| {
-                    matches!(&statement.lhs.kind, OverrideOperation { filter, .. } if !filter.is_empty())
-                }));
-
-        if uses_overrides {
+        if !registrations.is_empty() || operations.iter().any(|op| !op.filter.is_empty()) {
             self.state
                 .expansion_cache
                 .borrow_mut()
@@ -1108,9 +1109,7 @@ impl DataSmart {
         let empty_overrides = IndexSet::new();
         let override_state = override_state.as_ref().unwrap_or(&empty_overrides);
 
-        let override_value = if let Some(registrations) = registrations.filter(|_| !parsing)
-            && let Some(target) = select_override(registrations, override_state)
-        {
+        let override_value = if let Some(target) = select_override(registrations, override_state) {
             self.state
                 .expansion_cache
                 .borrow_mut()
@@ -1122,106 +1121,50 @@ impl DataSmart {
             None
         };
 
-        let mut operations: Vec<_> = scoped_statements
-            .filter(|statement| match &statement.lhs.kind {
-                Assignment => override_value.is_none(),
-                OverrideOperation { filter, .. } => !parsing && filter.is_subset(override_state),
-            })
-            .collect();
-
-        // Stable sorting preserves declaration order within each evaluation phase.
-        operations.sort_by_key(|statement| match statement.resolved_operator() {
-            Operator::Normal(_) => 0,
-            Operator::Override(OverrideOperator::Append) => 1,
-            Operator::Override(OverrideOperator::Prepend) => 2,
-            Operator::Override(OverrideOperator::Remove) => 3,
-        });
-
-        tracing::trace!(var, ?operations, "Selected variable operations");
-
         let (mut value, mut pending_removals) = if let Some((target, selected)) = override_value {
             // Carry only expressions that removed a word from the selected variant.
             let expanded =
                 self.expand_resolved(target, &selected.value, selected.pending_removals)?;
             (Some(selected.value), expanded.matched_removals)
         } else {
-            (None, HashSet::new())
+            (raw_value.cloned(), HashSet::new())
         };
-        let mut weak_default = None;
 
-        for statement in operations {
-            let rhs = &statement.rhs;
-            match statement.resolved_operator() {
-                Operator::Normal(normal_operator) => match normal_operator {
-                    NormalOperator::Assign => value = Some(rhs.clone()),
-                    NormalOperator::Default => {
-                        value.get_or_insert_with(|| rhs.clone());
+        for operator in [
+            OverrideOperator::Append,
+            OverrideOperator::Prepend,
+            OverrideOperator::Remove,
+        ] {
+            for op in operations
+                .iter()
+                .filter(|op| op.operator == operator && op.filter.is_subset(override_state))
+            {
+                match operator {
+                    OverrideOperator::Remove => {
+                        pending_removals.insert(&op.value);
                     }
-                    NormalOperator::WeakDefault => {
-                        if !no_weak_default {
-                            weak_default = Some(rhs);
-                        }
-                    }
-                    NormalOperator::DotEqual | NormalOperator::PlusEqual => {
+                    OverrideOperator::Append | OverrideOperator::Prepend => {
+                        let rhs = op.value.require_text(var)?;
                         let mut text = value
                             .take()
-                            .map(Value::into_metadata_text)
+                            .map(|v| v.into_text(|| var.to_owned()))
+                            .transpose()?
                             .unwrap_or_default();
-                        if normal_operator == NormalOperator::PlusEqual {
-                            text.push(' ');
-                        }
-                        text.push_str(rhs.require_text(var)?);
-                        value = Some(Value::Text(text));
-                    }
-                    NormalOperator::EqualDot | NormalOperator::EqualPlus => {
-                        let rhs = rhs.require_text(var)?;
-                        let separator = if normal_operator == NormalOperator::EqualPlus {
-                            " "
+                        if operator == OverrideOperator::Append {
+                            text.push_str(rhs);
                         } else {
-                            ""
-                        };
-                        let text = value
-                            .take()
-                            .map(Value::into_metadata_text)
-                            .unwrap_or_default();
-                        value = Some(Value::Text(format!("{rhs}{separator}{text}")));
-                    }
-                },
-                Operator::Override(override_operator) => {
-                    // Deferred operations use the weak default if no immediate write set a value.
-                    if value.is_none() {
-                        value = weak_default.take().cloned();
-                    }
-
-                    match override_operator {
-                        OverrideOperator::Remove => {
-                            pending_removals.insert(rhs);
+                            text.insert_str(0, rhs);
                         }
-                        OverrideOperator::Append | OverrideOperator::Prepend => {
-                            let rhs = rhs.require_text(var)?;
-                            let mut text = value
-                                .take()
-                                .map(|value| value.into_text(|| var.to_owned()))
-                                .transpose()?
-                                .unwrap_or_default();
-                            if override_operator == OverrideOperator::Append {
-                                text.push_str(rhs);
-                            } else {
-                                text.insert_str(0, rhs);
-                            }
-                            value = Some(Value::Text(text));
-                        }
+                        value = Some(Value::Text(text));
                     }
                 }
             }
         }
 
-        Ok(value
-            .or_else(|| weak_default.cloned())
-            .map(|value| ResolvedValue {
-                value,
-                pending_removals,
-            }))
+        Ok(value.map(|value| ResolvedValue {
+            value,
+            pending_removals,
+        }))
     }
 
     pub fn get_all_keys(&self) -> DataSmartResult<Vec<String>> {
@@ -1233,9 +1176,8 @@ impl DataSmart {
         let mut keys: HashSet<_> = self
             .state
             .declarations
-            .values()
-            .flatten()
-            .map(|stmt| stmt.lhs.assignment_key())
+            .iter()
+            .flat_map(|(base, scopes)| scopes.keys().map(|scope| scoped_key(base, scope)))
             .chain(self.state.varflags.keys().cloned())
             .collect();
 

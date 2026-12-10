@@ -1,3 +1,5 @@
+use crate::Value;
+use crate::errors::DataSmartResult;
 use derive_more::From;
 use std::cmp::Ordering;
 
@@ -10,6 +12,31 @@ pub enum NormalOperator {
     EqualPlus,
     DotEqual,
     EqualDot,
+}
+
+impl NormalOperator {
+    /// `=` and `??=` return the supplied text. `?=` returns it when the variable or flag
+    /// has no explicit value and returns `None` to skip the write otherwise.
+    /// Concatenation appends or prepends the supplied text to the previous explicit value,
+    /// using an empty string when that value is absent.
+    pub(crate) fn evaluate_rhs(
+        self,
+        rhs: String,
+        explicit_value: impl Fn() -> DataSmartResult<Option<Value>>,
+    ) -> DataSmartResult<Option<String>> {
+        let explicit_text = || {
+            explicit_value().map(|value| value.map(Value::into_metadata_text).unwrap_or_default())
+        };
+        let value = match self {
+            Self::Default if explicit_value()?.is_some() => return Ok(None),
+            Self::Assign | Self::WeakDefault | Self::Default => rhs,
+            Self::PlusEqual => format!("{} {rhs}", explicit_text()?),
+            Self::EqualPlus => format!("{rhs} {}", explicit_text()?),
+            Self::DotEqual => format!("{}{rhs}", explicit_text()?),
+            Self::EqualDot => format!("{rhs}{}", explicit_text()?),
+        };
+        Ok(Some(value))
+    }
 }
 
 #[derive(Eq, PartialEq, Debug, Copy, Clone, Hash)]

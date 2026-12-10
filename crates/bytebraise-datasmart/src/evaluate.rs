@@ -1,4 +1,3 @@
-use crate::Value;
 use crate::errors::DataSmartResult;
 use crate::petgraph2::DataSmart;
 use crate::variable_operation::NormalOperator;
@@ -40,10 +39,6 @@ pub fn evaluate_assignment(assignment: &Assignment, data: &mut DataSmart) -> Dat
     let mut rhs = assignment.right().value().to_string();
     let operator = assignment.op().syntax().kind();
 
-    if let Some(flag) = ident.varflag() {
-        return evaluate_flag_assignment(data, &key, flag.value(), operator, rhs);
-    }
-
     let operator = match operator {
         SyntaxKind::Equals => NormalOperator::Assign,
         SyntaxKind::WeakEquals => NormalOperator::WeakDefault,
@@ -61,43 +56,19 @@ pub fn evaluate_assignment(assignment: &Assignment, data: &mut DataSmart) -> Dat
         _ => unreachable!(),
     };
 
-    data.set_var_ex(key, rhs, true, operator)
-}
-
-fn evaluate_flag_assignment(
-    data: &mut DataSmart,
-    key: &str,
-    flag: &str,
-    operator: SyntaxKind,
-    rhs: String,
-) -> DataSmartResult<()> {
-    let explicit_value = || data.get_var_flag_value(key, flag, false, true);
-    let explicit_text = || -> DataSmartResult<String> {
-        Ok(explicit_value()?
-            .map(Value::into_metadata_text)
-            .unwrap_or_default())
-    };
-
-    let value = match operator {
-        SyntaxKind::Equals => rhs,
-        SyntaxKind::WeakEquals => {
-            data.set_var_flag_weak_default(key, flag, rhs);
-            return Ok(());
-        }
-        SyntaxKind::DefaultEquals => {
-            if explicit_value()?.is_some() {
-                return Ok(());
+    if let Some(flag) = ident.varflag() {
+        let flag = flag.value();
+        if let Some(value) =
+            operator.evaluate_rhs(rhs, || data.get_var_flag_value(&key, flag, false, true))?
+        {
+            if operator == NormalOperator::WeakDefault {
+                data.set_var_flag_weak_default(&key, flag, value);
+            } else {
+                data.set_var_flag(&key, flag, value);
             }
-            rhs
         }
-        SyntaxKind::PlusEquals => format!("{} {rhs}", explicit_text()?),
-        SyntaxKind::EqualsPlus => format!("{rhs} {}", explicit_text()?),
-        SyntaxKind::DotEquals => format!("{}{rhs}", explicit_text()?),
-        SyntaxKind::EqualsDot => format!("{rhs}{}", explicit_text()?),
-        SyntaxKind::ColonEquals => data.expand(rhs)?,
-        _ => unreachable!(),
-    };
+        return Ok(());
+    }
 
-    data.set_var_flag(key, flag, value);
-    Ok(())
+    data.set_var_ex(key, rhs, true, operator)
 }

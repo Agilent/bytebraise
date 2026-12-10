@@ -1,5 +1,4 @@
-use crate::Value;
-use crate::variable_operation::{NormalOperator, Operator, OverrideOperator};
+use crate::variable_operation::OverrideOperator;
 use crate::variable_parser::VariableExpressionKind::{Assignment, OverrideOperation};
 use indexmap::IndexSet;
 use itertools::Itertools;
@@ -14,26 +13,6 @@ static SETVAR_REGEX: LazyLock<Regex> = LazyLock::new(|| {
         .unwrap()
 });
 
-/// Statement parsing resolves the kind of variable expression (LHS), which also has an effect on the
-/// recorded value (RHS), depending on combinations of operators.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct StatementNode2 {
-    pub(crate) lhs: VariableExpression,
-    pub(crate) operator: NormalOperator,
-    /// Value to apply after accounting for combined operators.
-    pub(crate) rhs: Value,
-}
-
-impl StatementNode2 {
-    // Deferred statements take their operator from the variable expression.
-    pub(crate) fn resolved_operator(&self) -> Operator {
-        match &self.lhs.kind {
-            OverrideOperation { operator, .. } => (*operator).into(),
-            Assignment => self.operator.into(),
-        }
-    }
-}
-
 #[derive(Eq, PartialEq, Debug, Clone)]
 pub(crate) struct VariableExpression {
     pub(crate) var_base: String,
@@ -42,30 +21,10 @@ pub(crate) struct VariableExpression {
     pub(crate) kind: VariableExpressionKind,
 }
 
-impl VariableExpression {
-    pub(crate) fn assignment_key(&self) -> String {
-        std::iter::once(&self.var_base).chain(&self.scope).join(":")
-    }
-
-    pub(crate) fn override_string(&self) -> String {
-        match &self.kind {
-            OverrideOperation { operator, filter } => {
-                let operator = match operator {
-                    OverrideOperator::Append => "append",
-                    OverrideOperator::Prepend => "prepend",
-                    OverrideOperator::Remove => "remove",
-                };
-
-                self.scope
-                    .iter()
-                    .map(String::as_str)
-                    .chain(std::iter::once(operator))
-                    .chain(filter.iter().map(String::as_str))
-                    .join(":")
-            }
-            Assignment => self.scope.join(":"),
-        }
-    }
+pub(crate) fn scoped_key(base: &str, scope: &[String]) -> String {
+    std::iter::once(base)
+        .chain(scope.iter().map(String::as_str))
+        .join(":")
 }
 
 #[derive(Eq, PartialEq, Debug, Clone)]
@@ -84,12 +43,8 @@ pub(crate) enum VariableExpressionKind {
     Assignment,
 }
 
-pub(crate) fn parse_variable<V: AsRef<str>>(var: V) -> VariableExpression {
-    let var = var.as_ref();
-    let captures = SETVAR_REGEX.captures(var);
-    let key = captures
-        .as_ref()
-        .map_or(var, |captures| captures.name("base").unwrap().as_str());
+/// Split a literal key into its base and qualifying override components.
+pub(crate) fn split_scope(key: &str) -> (String, Vec<String>) {
     let parts = key.split(':').collect_vec();
     let scope_start = parts[1..]
         .iter()
@@ -101,6 +56,16 @@ pub(crate) fn parse_variable<V: AsRef<str>>(var: V) -> VariableExpression {
         .copied()
         .map(String::from)
         .collect();
+    (var_base, scope)
+}
+
+pub(crate) fn parse_variable<V: AsRef<str>>(var: V) -> VariableExpression {
+    let var = var.as_ref();
+    let captures = SETVAR_REGEX.captures(var);
+    let key = captures
+        .as_ref()
+        .map_or(var, |captures| captures.name("base").unwrap().as_str());
+    let (var_base, scope) = split_scope(key);
 
     let kind = if let Some(captures) = captures {
         let operator = match captures.name("keyword").unwrap().as_str() {
@@ -127,51 +92,6 @@ pub(crate) fn parse_variable<V: AsRef<str>>(var: V) -> VariableExpression {
         scope,
         kind,
     }
-}
-
-pub(crate) fn parse_statement<V: AsRef<str>>(
-    var: V,
-    normal_operator: NormalOperator,
-    value: Value,
-) -> Option<StatementNode2> {
-    let variable_expression = parse_variable(var);
-
-    let rhs = if let OverrideOperation {
-        operator: override_operator,
-        ..
-    } = variable_expression.kind
-    {
-        // TODO: BitBake gives a warning when mixing these operators
-        match (normal_operator, value) {
-            (NormalOperator::WeakDefault, _) => {
-                // In BitBake, remove, append, prepend are implemented as varflags. However, ??=
-                // is implemented with the _defaultval varflag. So using ??= causes assignment
-                // to the '_defaultval' varflag of the var name, e.g. TEST:remove. This is not
-                // observable, since you can't do `getVar("TEST:remove")`. So just ignore.
-                return None;
-            }
-            // The remove operator splits its operands on whitespace.
-            (NormalOperator::PlusEqual, Value::Text(text))
-                if override_operator != OverrideOperator::Remove =>
-            {
-                Value::Text(format!(" {text}"))
-            }
-            (NormalOperator::EqualPlus, Value::Text(text))
-                if override_operator != OverrideOperator::Remove =>
-            {
-                Value::Text(format!("{text} "))
-            }
-            (_, value) => value,
-        }
-    } else {
-        value
-    };
-
-    Some(StatementNode2 {
-        lhs: variable_expression,
-        operator: normal_operator,
-        rhs,
-    })
 }
 
 #[cfg(test)]

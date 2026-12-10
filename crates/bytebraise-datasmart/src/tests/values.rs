@@ -62,6 +62,18 @@ OVERRIDES = "a"
 }
 
 #[test]
+fn a_default_assignment_registers_an_existing_variant_again() {
+    let mut d = eval(r#"ITEM:target = "variant""#);
+    d.set_var("ITEM", "base", false).unwrap();
+    d.set_var("OVERRIDES", "target", false).unwrap();
+    assert_eq!(get_var!(&d, "ITEM").unwrap().as_deref(), Some("base"));
+
+    let parsed = parse_bitbake_from_str(r#"ITEM:target ?= "ignored""#);
+    evaluate_assignments(&parsed, &mut d).unwrap();
+    assert_eq!(get_var!(&d, "ITEM").unwrap().as_deref(), Some("variant"));
+}
+
+#[test]
 fn recursive_reads_return_errors_and_leave_expansion_state_reusable() {
     let d = eval(
         r#"

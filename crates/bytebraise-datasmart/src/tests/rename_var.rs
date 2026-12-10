@@ -17,6 +17,53 @@ TEST = "A"
 }
 
 #[test]
+fn rename_to_append_transfers_the_raw_assignment_value_once() {
+    let mut d = eval(
+        r#"
+X = "prefix:"
+Y = "a"
+Y ?= "ignored"
+Y += "${TAIL}"
+Y:append = "-deferred"
+TAIL = "first"
+"#,
+    );
+
+    assert_eq!(get_var!(&d, "X:append").unwrap(), None);
+    d.rename_var("Y", "X:append").unwrap();
+    assert_eq!(
+        get_var!(&d, "X:append").unwrap().as_deref(),
+        Some("-deferred")
+    );
+    assert_eq!(
+        get_var!(&d, "X", expand = false).unwrap().as_deref(),
+        Some("prefix:a ${TAIL}")
+    );
+    assert_eq!(
+        get_var!(&d, "X").unwrap().as_deref(),
+        Some("prefix:a first")
+    );
+
+    d.set_var("TAIL", "second", false).unwrap();
+    assert_eq!(
+        get_var!(&d, "X").unwrap().as_deref(),
+        Some("prefix:a second")
+    );
+}
+
+#[test]
+fn renaming_a_weak_default_sets_explicit_destination_content() {
+    let mut d = eval(r#"SOURCE ??= "fallback""#);
+    d.rename_var("SOURCE", "DEST").unwrap();
+    assert_eq!(
+        get_var!(&d, "DEST", no_weak_default = true)
+            .unwrap()
+            .as_deref(),
+        Some("fallback")
+    );
+}
+
+#[test]
 fn rename_preserves_operation_order_at_existing_destination() {
     let mut d = eval(
         r#"
