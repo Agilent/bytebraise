@@ -42,10 +42,13 @@ use std::sync::LazyLock;
 #[cfg(feature = "python")]
 use std::{cell::Cell, rc::Rc};
 
+/// BitBake-compatible datastore for variable declarations, flags, and expansion.
 #[derive(Debug, Default)]
 pub struct DataSmart {
+    /// Store shared with the read-only datastore handle used by inline Python.
     #[cfg(feature = "python")]
     state: Rc<Store>,
+    /// Store owned directly when inline Python support is disabled.
     #[cfg(not(feature = "python"))]
     state: Store,
 }
@@ -83,6 +86,9 @@ impl DataSmart {
         normal_operator: NormalOperator,
     ) -> DataSmartResult<()> {
         let var = var.into();
+        // ?= skips the write if this exact key already has an explicit value.
+        // Concatenation joins the new text with that raw value so references
+        // can expand later.
         let Some(value) = normal_operator
             .evaluate_rhs(value.into(), || self.get_var_value(&var, true, false, true))?
         else {
@@ -112,6 +118,9 @@ impl DataSmart {
     #[tracing::instrument(skip(self), ret)]
     pub fn del_var<S: AsRef<str> + Debug>(&mut self, var: S) -> DataSmartResult<()> {
         let var = var.as_ref();
+
+        // BitBake's delVar leaves an empty dictionary entry (even for a non-existent key).
+        // Record that position because expandVarref visits keys in insertion order.
         self.state_mut().key_order.insert(var.to_owned());
         self.remove_var_flags(var);
 
@@ -488,6 +497,7 @@ impl DataSmart {
     ) -> DataSmartResult<()> {
         let var = var.into();
         let parsed = parse_variable(&var);
+        // Weak default assignment cannot use override operations
         if matches!(parsed.kind, OverrideOperation { .. })
             && normal_operator == NormalOperator::WeakDefault
         {
@@ -1029,32 +1039,45 @@ impl DataSmart {
     }
 }
 
+/// Stored declarations and the cache and bookkeeping used to resolve reads.
 #[derive(Debug, Default)]
 struct Store {
-    // Base variable -> override scope -> declarations for that exact key.
+    /// Exact declarations indexed first by base variable and then by override scope.
     declarations: HashMap<String, HashMap<Vec<String>, ScopedVariable>>,
-    // expand_varref uses insertion order. Deleted keys keep their place.
+    /// Insertion order used by `expand_varref`, including positions reserved by deletions.
     key_order: IndexSet<String>,
-    // Ordinary flags use literal keys, including colons, and can exist without a variable value.
+    /// Ordinary flags indexed by literal variable key and flag name, even for unset variables.
     varflags: HashMap<String, HashMap<String, AssignedValue>>,
+    /// Override variants in registration order for each parent key.
     override_registrations: HashMap<String, Vec<OverrideRegistration>>,
+    /// Expanded lookup results and the dependencies used to invalidate them.
     expansion_cache: RefCell<ExpansionCache>,
+    /// Variable references on the current expansion path, tracked to detect recursion.
     expanding_vars: RefCell<HashSet<String>>,
+    /// Ordered overrides, including the provisional set while `OVERRIDES` is being computed.
     active_overrides: RefCell<Option<IndexSet<String>>>,
+    /// Held mutably during override computation to prevent reentry and bypass cached reads.
     inside_compute_overrides: RefCell<()>,
+    /// Read and expansion tracking shared with inline Python.
     #[cfg(feature = "python")]
     python: PythonState,
 }
 
+/// Declarations stored for one exact variable key.
 #[derive(Clone, Debug, Default)]
 struct ScopedVariable {
+    /// Explicit and weak default assignments for the variable itself.
     content: AssignedValue,
+    /// Deferred `:append`, `:prepend`, and `:remove` operations in declaration order.
     operations: Vec<DeferredOperation>,
 }
 
+/// Values assigned to a variable or flag, with explicit assignments taking precedence.
 #[derive(Clone, Debug, Default)]
 struct AssignedValue {
+    /// Current explicit value, if assigned.
     value: Option<Value>,
+    /// Fallback from `??=`, used when the read allows weak defaults.
     weak_default: Option<Value>,
 }
 
@@ -1066,16 +1089,24 @@ impl AssignedValue {
     }
 }
 
+/// An override-style operation applied when the owning variable is read.
 #[derive(Clone, Debug)]
 struct DeferredOperation {
+    /// The append, prepend, or remove action.
     operator: OverrideOperator,
+    /// Overrides that must all be active. An empty filter applies unconditionally.
     filter: IndexSet<String>,
+    /// Right-hand-side value supplied to the operation.
     value: Value,
 }
 
+/// Links a variant key to a parent key in `Store::override_registrations`.
+/// For `ITEM:a:b`, the selector is `[a, b]` under `ITEM` and `[b]` under `ITEM:a`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct OverrideRegistration {
+    /// Full key of the variant to resolve when selected.
     key: String,
+    /// Overrides that must all be active for this variant to apply to the parent.
     selector: Vec<String>,
 }
 
@@ -1087,12 +1118,17 @@ impl OverrideRegistration {
     }
 }
 
+/// Tracks inline Python evaluation across nested datastore reads.
 #[cfg(feature = "python")]
 #[derive(Debug, Default)]
 struct PythonState {
+    /// Number of open read scopes. The outermost scope clears volatile overrides on exit.
     read_depth: Cell<usize>,
+    /// Counter used to detect whether a read or override computation evaluated Python.
     expansions: Cell<u64>,
+    /// Whether computing the current overrides ran Python, limiting their reuse to this read.
     volatile_overrides: Cell<bool>,
+    /// Stack of Python expansion targets used to detect recursive evaluation.
     active: RefCell<Vec<PythonExpansion>>,
 }
 
@@ -1104,13 +1140,19 @@ enum PythonExpansion {
     Expression(String),
 }
 
+/// Result of resolving a lookup before reference expansion and word removal.
 struct ResolvedValue<'a> {
+    /// Unexpanded value with any applicable appends and prepends applied.
     value: Value,
+    /// Borrowed `:remove` expressions to expand and apply after expanding the value.
     pending_removals: HashSet<&'a Value>,
 }
 
+/// Result of reference expansion and word removal.
 struct ExpandedValue<'a> {
+    /// Expanded value after removing matching words.
     value: Value,
+    /// Borrowed `:remove` expressions that removed a word and can carry over to a parent lookup.
     matched_removals: HashSet<&'a Value>,
 }
 
