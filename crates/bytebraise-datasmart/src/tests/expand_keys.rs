@@ -68,6 +68,33 @@ B = "T:a"
 }
 
 #[test]
+fn expanded_weak_default_becomes_a_filtered_append() {
+    let key = "A:append:${selector}";
+    let mut d = eval(
+        r#"
+OVERRIDES = "a:b"
+selector = "a"
+A:append:${selector} ??= ""
+"#,
+    );
+
+    assert_eq!(get_var!(&d, "A").unwrap(), None);
+    assert_eq!(get_var!(&d, key).unwrap().as_deref(), Some(""));
+
+    assert_eq!(d.expand_keys().unwrap(), [key]);
+    assert_eq!(get_var!(&d, key).unwrap(), None);
+    for expand in [false, true] {
+        assert_eq!(
+            get_var!(&d, "A", expand = expand).unwrap().as_deref(),
+            Some("")
+        );
+    }
+
+    d.set_var("OVERRIDES", "b", false).unwrap();
+    assert_eq!(get_var!(&d, "A").unwrap(), None);
+}
+
+#[test]
 fn expanded_keys_merge_assignments_and_appends_in_key_order() {
     let mut d = eval(
         r#"

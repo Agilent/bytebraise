@@ -117,6 +117,10 @@ TEST:remove ??= "test"
     );
 
     assert_eq!(get_var!(&d, "TEST").unwrap().unwrap(), "test");
+    assert_eq!(
+        get_var!(&d, "TEST:remove").unwrap().as_deref(),
+        Some("test")
+    );
 }
 
 #[test]

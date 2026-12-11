@@ -27,7 +27,9 @@ use crate::overrides::{
 };
 use crate::variable_operation::{NormalOperator, OverrideOperator};
 use crate::variable_parser::VariableExpressionKind::{Assignment, OverrideOperation};
-use crate::variable_parser::{BaseKey, ExactKey, parse_variable, scoped_key, split_scope};
+use crate::variable_parser::{
+    BaseKey, ExactKey, VariableExpression, parse_variable, scoped_key, split_scope,
+};
 use anyhow::{Context, bail};
 use indexmap::IndexSet;
 use itertools::Itertools;
@@ -245,13 +247,17 @@ impl DataSmart {
         normal_operator: NormalOperator,
     ) -> DataSmartResult<()> {
         let var = var.into();
-        let parsed = parse_variable(&var);
-        // Weak default assignment cannot use override operations
-        if matches!(parsed.kind, OverrideOperation { .. })
-            && normal_operator == NormalOperator::WeakDefault
-        {
-            return Ok(());
-        }
+        let parsed = if normal_operator == NormalOperator::WeakDefault {
+            // BitBake stores ??= on the literal key. A rename can turn it into a deferred operation.
+            let (var_base, scope) = split_scope(ExactKey::new(var.as_str()));
+            VariableExpression {
+                var_base,
+                scope,
+                kind: Assignment,
+            }
+        } else {
+            parse_variable(&var)
+        };
 
         let runtime_assignment =
             !parsing && parsed.kind == Assignment && normal_operator == NormalOperator::Assign;
