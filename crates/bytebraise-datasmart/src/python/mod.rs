@@ -80,6 +80,7 @@ pub(crate) fn eval_inline(data: &DataSmart, expression: &str) -> DataSmartResult
     })
 }
 
+// TODO: Support `d.setVar()` during inline expansion for helpers such as `bb.fetch.get_autorev`.
 #[pyclass(unsendable)]
 struct PyDataSmart {
     data: Rc<RefCell<Option<DataSmart>>>,

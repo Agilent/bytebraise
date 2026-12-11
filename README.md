@@ -7,7 +7,8 @@ This is very early code and still somewhat a testbed for ideas.
 ## What is implemented
 * Lexer and parser for the BitBake language, backed by [Rowan](https://github.com/rust-analyzer/rowan)
 * A partial implementation of [`DataSmart`](https://github.com/openembedded/bitbake/blob/master/lib/bb/data_smart.py) in `bytebraise-datasmart`, with colon overrides, varflags, and dependency-based expansion caching. Variable history remains unimplemented.
-* Optional inline Python expansion and Python function definitions, enabled by the `python` feature
+* Optional inline Python expansion and Python function definitions, enabled by the `python` feature.
+  Inline `${@...}` expressions receive a read-only `d` without mutation methods such as `d.setVar()`.
 
 ## FAQ
 **Q:** Do you intend to replace BitBake?<br/>
