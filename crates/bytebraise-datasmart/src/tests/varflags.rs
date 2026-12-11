@@ -5,6 +5,23 @@ use crate::{
 use bytebraise_syntax::parser::parse_bitbake_from_str;
 
 #[test]
+fn flag_assignments_allow_slashes_and_at_signs() {
+    let d = eval(
+        r#"
+A[foo/bar] = "slash"
+A[foo@bar] = "at sign"
+"#,
+    );
+
+    for (flag, value) in [("foo/bar", "slash"), ("foo@bar", "at sign")] {
+        assert_eq!(
+            d.get_var_flag("A", flag, false, false).unwrap().as_deref(),
+            Some(value)
+        );
+    }
+}
+
+#[test]
 fn reads_flags_raw_or_expanded_without_selecting_owner_overrides() {
     let d = eval(
         r#"

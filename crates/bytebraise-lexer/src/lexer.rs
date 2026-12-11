@@ -174,7 +174,7 @@ impl<'input> BitbakeLexer<'input> {
                             self.state = BitbakeLexerState::Normal;
                         }
                         '[' => match self.muncher.peek() {
-                            Some(c) if is_bitbake_varflag_char(*c) => {
+                            Some(c) if is_bitbake_first_varflag_char(*c) => {
                                 self.token = scan_varflag(start, &mut self.muncher);
                             }
                             _ => self.token = self._single_char_token(TokenKind::SquareOpenBracket),
@@ -384,7 +384,7 @@ fn scan_keyword(first_char: char, m: &mut Muncher) -> Option<Token> {
 
 #[inline]
 fn scan_varflag(start: usize, m: &mut Muncher) -> Token {
-    m.eat_until_count(|c| !is_bitbake_varflag_char(*c));
+    m.eat_until_count(|c| !(is_bitbake_first_varflag_char(*c) || matches!(*c, '@' | '/')));
 
     assert_eq!(m.eat(), Some(']'));
     let p = m.position();
@@ -661,7 +661,7 @@ fn is_bitbake_first_identifier_char(c: char) -> bool {
     }
 }
 
-fn is_bitbake_varflag_char(c: char) -> bool {
+fn is_bitbake_first_varflag_char(c: char) -> bool {
     // a-zA-Z0-9\-_+.
     match c {
         c if c.is_alphanumeric() => true,
