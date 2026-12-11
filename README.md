@@ -20,6 +20,26 @@ This is very early code and still somewhat a testbed for ideas.
 **A:** Right now, not much. Eventually, it could be useful for linters and formatters. What's especially nice about Rust is that you can build statically-linked executables and thus avoid the [nightmare](https://xkcd.com/1987/) of distributing Python applications. Do however note that it's not currently feasible to statically-link applications using bytebraise's optional `python` support, due to [this issue](https://github.com/PyO3/pyo3/issues/416).
 
 
+## Differential DataSmart tests
+
+With Git and Python 3.10 or newer installed, run these commands from the
+repository root.
+
+```sh
+./scripts/clone-bitbake.sh
+cargo test -p bytebraise-datasmart --test differential -- --ignored
+```
+
+The script checks out a pinned BitBake revision at `target/bitbake`.
+Set `BITBAKE_SOURCE` to the path of an existing clone to set up offline.
+
+The tests compare assignment syntax, raw and expanded values and flags,
+and sequences of datastore reads and writes against BitBake. Compatibility
+differences fail the test and Proptest prints a minimized case. It saves
+failing seeds under `target/` for replay. Set `PROPTEST_CASES` to change
+the number of generated cases or `PROPTEST_DISABLE_FAILURE_PERSISTENCE=1`
+to generate fresh cases without replaying saved failures.
+
 ## License
 bytebraise is licensed under the GNU General Public License version 2.0. See LICENSE.GPL-2.0-only for further details.
 
