@@ -173,13 +173,7 @@ impl<'input> BitbakeLexer<'input> {
                             self.token = self._single_char_token(TokenKind::Newline);
                             self.state = BitbakeLexerState::Normal;
                         }
-                        '[' => match self.muncher.peek() {
-                            Some(c) if is_bitbake_first_varflag_char(*c) => {
-                                self.token = scan_varflag(start, &mut self.muncher);
-                            }
-                            _ => self.token = self._single_char_token(TokenKind::SquareOpenBracket),
-                        },
-                        // a ']' not part of a varflag, otherwise it would be chomped in '[' handling
+                        '[' => self.token = scan_varflag(start, &mut self.muncher),
                         ']' => self.token = self._single_char_token(TokenKind::SquareCloseBracket),
                         '(' => self.token = self._single_char_token(TokenKind::OpenParenthesis),
                         ')' => self.token = self._single_char_token(TokenKind::CloseParenthesis),
@@ -384,14 +378,26 @@ fn scan_keyword(first_char: char, m: &mut Muncher) -> Option<Token> {
 
 #[inline]
 fn scan_varflag(start: usize, m: &mut Muncher) -> Token {
-    m.eat_until_count(|c| !(is_bitbake_first_varflag_char(*c) || matches!(*c, '@' | '/')));
+    let (name_start, name_end) = m.eat_until_count(|c| matches!(*c, ']' | '\n'));
+    let mut name = m.text()[name_start..name_end].chars();
+    let closed = m.peek() == Some(&']');
+    if closed {
+        m.eat();
+    }
 
-    assert_eq!(m.eat(), Some(']'));
-    let p = m.position();
+    let valid = closed
+        && name.next().is_some_and(is_bitbake_first_varflag_char)
+        && name.all(|c| is_bitbake_first_varflag_char(c) || matches!(c, '@' | '/'));
 
     Token {
-        kind: TokenKind::Varflag,
-        len: p - start,
+        kind: if valid {
+            TokenKind::Varflag
+        } else {
+            TokenKind::Error(LexerError {
+                kind: LexerErrorKind::InvalidVarflag,
+            })
+        },
+        len: m.position() - start,
     }
 }
 
@@ -662,12 +668,7 @@ fn is_bitbake_first_identifier_char(c: char) -> bool {
 }
 
 fn is_bitbake_first_varflag_char(c: char) -> bool {
-    // a-zA-Z0-9\-_+.
-    match c {
-        c if c.is_alphanumeric() => true,
-        '-' | '_' | '+' | '.' => true,
-        _ => false,
-    }
+    c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '+' | '.')
 }
 
 static BITBAKE_KEYWORDS: phf::Map<&'static str, TokenKind> = phf_map! {

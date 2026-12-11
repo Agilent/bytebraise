@@ -6,7 +6,7 @@ use bytebraise_datasmart::evaluate::evaluate_assignment;
 use bytebraise_datasmart::petgraph2::DataSmart;
 #[cfg(feature = "python")]
 use bytebraise_datasmart::python::compile_function;
-use bytebraise_syntax::parser::parse_bitbake_from_str;
+use bytebraise_syntax::parser::try_parse_bitbake_from_str;
 use bytebraise_syntax::syntax::ast::nodes::{
     Assignment, Directive, PythonDef, Root, RootItem, Task,
 };
@@ -172,8 +172,11 @@ impl<'a> Metadata<'a> {
 
         let source = fs::read_to_string(&file)
             .with_context(|| format!("reading metadata file {}", file.display()))?;
+        let root = try_parse_bitbake_from_str(&source)
+            .with_context(|| format!("parsing metadata file {}", file.display()))?;
+
         self.files.push(file);
-        let result = self.evaluate_root(&parse_bitbake_from_str(&source));
+        let result = self.evaluate_root(&root);
         let file = self.files.pop().unwrap();
         result.with_context(|| format!("evaluating metadata file {}", file.display()))
     }
@@ -237,7 +240,7 @@ impl<'a> Metadata<'a> {
 #[cfg(all(test, feature = "python"))]
 #[test]
 fn metadata_python_definitions_read_the_new_datastore() {
-    let metadata = parse_bitbake_from_str(
+    let metadata = try_parse_bitbake_from_str(
         r#"
 def bytebraise_migration_helper(d):
     return d.getVar("SOURCE")
@@ -246,7 +249,8 @@ SOURCE = "loaded"
 RESULT := "${@bytebraise_migration_helper(d)}"
 SOURCE = "changed"
 "#,
-    );
+    )
+    .unwrap();
     let mut data = DataSmart::new();
     metadata.evaluate(&mut data).unwrap();
     assert_eq!(

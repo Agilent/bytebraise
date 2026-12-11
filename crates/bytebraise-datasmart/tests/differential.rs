@@ -8,7 +8,7 @@ use std::process::{Child, ChildStdout, Command, Stdio};
 use bytebraise_datasmart::errors::DataSmartResult;
 use bytebraise_datasmart::evaluate::evaluate_assignments;
 use bytebraise_datasmart::petgraph2::DataSmart;
-use bytebraise_syntax::parser::parse_bitbake_from_str;
+use bytebraise_syntax::parser::try_parse_bitbake_from_str;
 use proptest::prelude::*;
 use proptest::sample::select;
 use proptest::test_runner::{FileFailurePersistence, TestRunner};
@@ -109,8 +109,10 @@ impl Case {
         let mut data = DataSmart::new();
 
         if let Some(source) = &self.source {
-            let Ok(root) = catch_unwind(|| parse_bitbake_from_str(source)) else {
-                return Outcome::Panicked;
+            let root = match catch_unwind(|| try_parse_bitbake_from_str(source)) {
+                Ok(Ok(root)) => root,
+                Ok(Err(_)) => return Outcome::Rejected,
+                Err(_) => return Outcome::Panicked,
             };
 
             if evaluate_assignments(&root, &mut data).is_err() {

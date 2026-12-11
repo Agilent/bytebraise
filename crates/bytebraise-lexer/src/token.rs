@@ -154,6 +154,8 @@ pub struct LexerError {
 
 #[derive(Clone, Copy, Debug, Eq, Error, Hash, PartialEq)]
 pub enum LexerErrorKind {
+    #[error("invalid variable flag")]
+    InvalidVarflag,
     #[error("TODO")]
     UnterminatedPythonDefDeclaration,
     #[error("TODO")]

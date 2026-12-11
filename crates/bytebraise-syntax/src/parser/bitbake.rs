@@ -4,25 +4,47 @@ use crate::syntax::ast::AstNode;
 use crate::syntax::ast::nodes::Root;
 use crate::syntax::syntax_kind::{SyntaxKind, syntax_kind_for_token_kind};
 use crate::syntax::syntax_node::SyntaxNode;
-use bytebraise_lexer::lexer::tokenize;
+use anyhow::Context;
+use bytebraise_lexer::lexer::BitbakeLexer;
+use bytebraise_lexer::token::TokenKind;
 use rowan::{Checkpoint, GreenNodeBuilder};
 
-// TODO error messages
 pub fn parse_bitbake_from_str(input: &str) -> Root {
+    try_parse_bitbake_from_str(input).unwrap()
+}
+
+/// Parse BitBake metadata, returning errors reported by the lexer.
+///
+/// # Panics
+///
+/// Some unsupported syntax can still panic in the lexer or parser.
+pub fn try_parse_bitbake_from_str(input: &str) -> anyhow::Result<Root> {
+    let mut lexer = BitbakeLexer::new(input, false);
+    let mut tokens = Vec::new();
     let mut start = 0;
-    let tokens = tokenize(input).into_iter().map(|token| {
-        let text = &input[start..start + token.len];
-        start += token.len;
-        (syntax_kind_for_token_kind(token.kind), text)
-    });
+    loop {
+        let token = lexer.token();
+        match token.kind {
+            TokenKind::EndOfInput => break,
+            TokenKind::Error(error) => {
+                return Err(error).with_context(|| format!("lexing metadata at byte {start}"));
+            }
+            kind => {
+                let end = start + token.len;
+                tokens.push((syntax_kind_for_token_kind(kind), &input[start..end]));
+                start = end;
+            }
+        }
+        lexer.advance();
+    }
 
     let ast = Parser {
         builder: GreenNodeBuilder::new(),
-        iter: tokens.peekable(),
+        iter: tokens.into_iter().peekable(),
     }
     .parse();
 
-    Root::cast(ast).unwrap()
+    Ok(Root::cast(ast).unwrap())
 }
 
 struct Parser<'text, I: Iterator<Item = (SyntaxKind, &'text str)>> {
@@ -336,9 +358,21 @@ impl<'text, I: Iterator<Item = (SyntaxKind, &'text str)>> Parser<'text, I> {
 #[cfg(test)]
 mod test {
 
-    use super::parse_bitbake_from_str;
+    use super::{parse_bitbake_from_str, try_parse_bitbake_from_str};
 
     use crate::syntax::ast::AstNode;
+
+    #[test]
+    fn rejects_unicode_varflag_names() {
+        for name in ["é", "fläg"] {
+            let source = format!("A[{name}] = \"x\"");
+            let error = try_parse_bitbake_from_str(&source).unwrap_err();
+            assert_eq!(
+                format!("{error:#}"),
+                "lexing metadata at byte 1: invalid variable flag"
+            );
+        }
+    }
 
     #[test]
     fn wat() {
