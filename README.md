@@ -22,16 +22,20 @@ This is very early code and still somewhat a testbed for ideas.
 
 ## Differential DataSmart tests
 
-With Git and Python 3.10 or newer installed, run these commands from the
-repository root.
+With Git, Bash, Python 3.10 or newer, and cargo-nextest 0.9.98 or newer
+installed, run this command from the repository root.
 
 ```sh
-./scripts/clone-bitbake.sh
-cargo test -p bytebraise-datasmart --test differential -- --ignored
+cargo nextest run --profile differential --run-ignored only
 ```
 
-The script checks out a pinned BitBake revision at `target/bitbake`.
-Set `BITBAKE_SOURCE` to the path of an existing clone to set up offline.
+The profile runs `scripts/clone-bitbake.sh` before the differential tests.
+The helper clones the pinned BitBake revision into `target/bitbake` on the
+first run and reuses it thereafter. Set `BITBAKE_SOURCE` to an existing
+clone to set up offline.
+
+With plain Cargo, run `./scripts/clone-bitbake.sh` before
+`cargo test -p bytebraise-datasmart --test differential -- --ignored`.
 
 The tests compare assignment syntax, raw and expanded values and flags,
 and sequences of datastore reads and writes against BitBake. Compatibility

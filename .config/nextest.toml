@@ -1,0 +1,13 @@
+nextest-version = "0.9.98"
+experimental = ["setup-scripts"]
+
+[scripts.setup.bitbake]
+command = "./scripts/clone-bitbake.sh"
+
+[profile.differential]
+default-filter = 'package(=bytebraise-datasmart) & binary(=differential)'
+fail-fast = false
+
+[[profile.differential.scripts]]
+filter = 'package(=bytebraise-datasmart) & binary(=differential)'
+setup = "bitbake"
