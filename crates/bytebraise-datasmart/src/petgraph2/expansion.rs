@@ -21,8 +21,7 @@ impl DataSmart {
         value: &str,
         _name: Option<(ExactKey<&str>, Option<&str>)>,
     ) -> DataSmartResult<String> {
-        #[cfg(feature = "python")]
-        let _scope = self.read_scope();
+        let _scope = self.enter_read_scope();
         let mut value = value.to_owned();
 
         while value.contains("${") {

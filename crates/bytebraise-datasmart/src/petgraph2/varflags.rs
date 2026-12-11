@@ -68,7 +68,7 @@ impl DataSmart {
         expand: Option<&HashSet<String>>,
         internal: bool,
     ) -> DataSmartResult<HashMap<String, Value>> {
-        let _scope = self.read_scope();
+        let _scope = self.enter_read_scope();
         let mut result = HashMap::new();
         let expand_flag = |flag: &str| expand.is_some_and(|flags| flags.contains(flag));
         if let Some(flags) = self.state.varflags.get(var) {
@@ -105,8 +105,6 @@ impl DataSmart {
             return self.read_var(key, false, expand, no_weak_default);
         }
 
-        #[cfg(feature = "python")]
-        let _scope = self.read_scope();
         self.cached_read(
             Dependency::VarFlag(key, flag),
             expand && !no_weak_default,

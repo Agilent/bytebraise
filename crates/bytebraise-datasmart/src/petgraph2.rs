@@ -192,8 +192,7 @@ impl DataSmart {
     }
 
     pub fn get_all_keys(&self) -> DataSmartResult<Vec<String>> {
-        #[cfg(feature = "python")]
-        let _scope = self.read_scope();
+        let _scope = self.enter_read_scope();
         self.compute_overrides()?;
 
         let override_state = RefCell::borrow(&self.state.active_overrides);
@@ -297,8 +296,7 @@ impl DataSmart {
         };
 
         let variants = {
-            #[cfg(feature = "python")]
-            let _scope = self.read_scope();
+            let _scope = self.enter_read_scope();
             self.compute_overrides()?;
             let active = self.state.active_overrides.borrow();
             registrations
@@ -412,8 +410,6 @@ impl DataSmart {
         expand: bool,
         no_weak_default: bool,
     ) -> DataSmartResult<Option<Value>> {
-        #[cfg(feature = "python")]
-        let _scope = self.read_scope();
         self.cached_read(
             Dependency::Variable(key),
             expand && !parsing && !no_weak_default,
@@ -591,6 +587,7 @@ impl DataSmart {
         cacheable: bool,
         read: impl FnOnce() -> DataSmartResult<Option<Value>>,
     ) -> DataSmartResult<Option<Value>> {
+        let _scope = self.enter_read_scope();
         let mut cache = self.state.expansion_cache.borrow_mut();
         cache.observe(key);
         if !cacheable || self.state.inside_compute_overrides.try_borrow().is_err() {
@@ -608,7 +605,9 @@ impl DataSmart {
         let expansions = self.state.python.expansions.get();
         let value = ExpansionCache::observe_dependencies(&self.state.expansion_cache, node, read)?;
         #[cfg(feature = "python")]
-        // A Python expression may depend on state outside the datastore.
+        // Skip storing the result if Python ran during this lookup, including
+        // nested reads, or if the current read scope has Python-derived overrides.
+        // Either can depend on inputs outside the datastore.
         if self.state.python.expansions.get() != expansions
             || self.state.python.volatile_overrides.get()
         {
@@ -622,17 +621,23 @@ impl DataSmart {
         Ok(value)
     }
 
-    #[cfg(feature = "python")]
-    fn read_scope(&self) -> impl Drop + '_ {
-        let python = &self.state.python;
-        python.read_depth.set(python.read_depth.get() + 1);
-        guard((), |_| {
-            let depth = python.read_depth.get() - 1;
-            python.read_depth.set(depth);
-            if depth == 0 && python.volatile_overrides.replace(false) {
-                self.state.active_overrides.borrow_mut().take();
-            }
-        })
+    /// Keep volatile overrides available until the outermost read exits.
+    fn enter_read_scope(&self) -> impl Drop + '_ {
+        #[cfg(feature = "python")]
+        {
+            let python = &self.state.python;
+            python.read_depth.set(python.read_depth.get() + 1);
+            return guard((), |_| {
+                let depth = python.read_depth.get() - 1;
+                python.read_depth.set(depth);
+                if depth == 0 && python.volatile_overrides.replace(false) {
+                    self.state.active_overrides.borrow_mut().take();
+                }
+            });
+        }
+
+        #[cfg(not(feature = "python"))]
+        guard((), |_| {})
     }
 }
 
